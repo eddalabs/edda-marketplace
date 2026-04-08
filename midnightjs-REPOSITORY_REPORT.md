@@ -1,0 +1,586 @@
+# Midnight.js SDK - Complete Repository Investigation Report
+
+## 1. Project Identity
+
+| Field | Value |
+|-------|-------|
+| **Name** | `@midnight-ntwrk/midnight-js` |
+| **Description** | Midnight application development framework |
+| **Version** | 4.0.3 |
+| **License** | Apache-2.0 |
+| **Node.js** | >= 22 |
+| **Package Manager** | Yarn 4.12.0 |
+| **Build System** | Turbo v2.8.21 |
+| **Test Framework** | Vitest 4.1.2 |
+| **Language** | TypeScript 5.9.3 |
+| **Bundler** | Rollup 4.59.0 |
+| **Linter** | ESLint 10.1.0 |
+
+Midnight.js is analogous to Web3.js (Ethereum) or polkadot.js (Polkadot) -- it is the official TypeScript SDK for building applications on the **Midnight blockchain**, a privacy-focused network using zero-knowledge proofs.
+
+---
+
+## 2. Monorepo Structure
+
+### Core Packages (`/packages/` -- 13 packages)
+
+| Package | NPM Name | Purpose |
+|---------|----------|---------|
+| **midnight-js** | `@midnight-ntwrk/midnight-js` | **NEW** Barrel package re-exporting contracts, networkId, types, utils under one import |
+| **types** | `@midnight-ntwrk/midnight-js-types` | Shared data types, interfaces, and provider contracts |
+| **contracts** | `@midnight-ntwrk/midnight-js-contracts` | Smart contract interaction: deploy, call, state, maintenance |
+| **compact** | `@midnight-ntwrk/midnight-js-compact` | Compact compiler fetcher/runner CLI (`fetch-compactc`, `run-compactc`) |
+| **utils** | `@midnight-ntwrk/midnight-js-utils` | Hex encoding, assertions, date helpers |
+| **network-id** | `@midnight-ntwrk/midnight-js-network-id` | Network identifier management for runtime config |
+| **logger-provider** | `@midnight-ntwrk/midnight-js-logger-provider` | Pino-based structured logging |
+| **indexer-public-data-provider** | `@midnight-ntwrk/midnight-js-indexer-public-data-provider` | GraphQL + WebSocket indexer client (Apollo) |
+| **http-client-proof-provider** | `@midnight-ntwrk/midnight-js-http-client-proof-provider` | HTTP proof server client with retry logic |
+| **dapp-connector-proof-provider** | `@midnight-ntwrk/midnight-js-dapp-connector-proof-provider` | **NEW** Wallet-delegated proving via DApp Connector API |
+| **fetch-zk-config-provider** | `@midnight-ntwrk/midnight-js-fetch-zk-config-provider` | HTTP-based ZK artifact retrieval (browser + Node) |
+| **node-zk-config-provider** | `@midnight-ntwrk/midnight-js-node-zk-config-provider` | Filesystem-based ZK artifact loading (Node.js only) |
+| **level-private-state-provider** | `@midnight-ntwrk/midnight-js-level-private-state-provider` | Encrypted private state storage (LevelDB + AES-256-GCM) |
+
+### Testing Packages (`/testkit-js/` -- 2 packages)
+
+| Package | Purpose |
+|---------|---------|
+| **testkit-js** | Testing toolkit: environment setup, wallet helpers, assertions, Docker containers |
+| **testkit-js-e2e** | End-to-end tests with sample Compact contracts (counter, simple, block-time, unshielded) |
+
+---
+
+## 3. Architecture Overview
+
+```
++-----------------------------------------------------------+
+|                   Your DApp / Application                  |
++-----------------------------+-----------------------------+
+                              |
+               +--------------v--------------+
+               | @midnight-ntwrk/midnight-js |  (barrel package)
+               | Contracts . Types . Utils   |
+               +--------------+--------------+
+                              |
++-----------------------------v-----------------------------+
+|            @midnight-ntwrk/midnight-js-contracts           |
+| deployContract() . submitCallTx() . findDeployedContract() |
+| getStates() . submitInsertVerifierKeyTx() . ...            |
++-----------------------------+-----------------------------+
+                              |
+          +-------------------+-------------------+
+          |                   |                   |
++---------v--------+ +-------v----------+ +------v-----------+
+|  Wallet          | |  PublicData       | |  Proof           |
+|  Provider        | |  Provider         | |  Provider        |
+|  (balance,       | |  (GraphQL indexer | |  (HTTP server    |
+|   sign,          | |   queries &       | |   OR DApp        |
+|   submit)        | |   subscriptions)  | |   Connector)     |
++---------+--------+ +-------+----------+ +------+-----------+
+          |                   |                   |
++---------v--------+ +-------v----------+ +------v-----------+
+| ZKConfig         | |  PrivateState    | |  Logger          |
+| Provider         | |  Provider        | |  Provider        |
+| (prover/         | |  (LevelDB +      | |  (pino)          |
+|  verifier        | |   AES-256-GCM)   | |                  |
+|  keys, ZKIR)     | |                  | |                  |
++------------------+ +------------------+ +------------------+
+          |                   |                   |
++---------v-------------------v-------------------v---------+
+|              External Midnight Services                    |
+|  Midnight Node . Indexer . Proof Server . Ledger WASM v8   |
+|  Compact Runtime . Wallet SDK Facade . Onchain Runtime v3  |
++-----------------------------------------------------------+
+```
+
+### Provider Pattern
+
+All external dependencies are abstracted via the `MidnightProviders` interface:
+
+```typescript
+interface MidnightProviders<ICK, PSI, PS> {
+  privateStateProvider: PrivateStateProvider<PSI, PS>;
+  publicDataProvider:   PublicDataProvider;
+  zkConfigProvider:     ZKConfigProvider<ICK>;
+  proofProvider:        ProofProvider;
+  walletProvider:       WalletProvider;
+  midnightProvider:     MidnightProvider;
+  loggerProvider?:      LoggerProvider;
+}
+```
+
+Each provider has a well-defined interface (in `types`) and one or more concrete implementations.
+
+### Key WASM Dependencies
+
+| Package | Version | Purpose |
+|---------|---------|---------|
+| `@midnight-ntwrk/ledger-v8` | 8.0.3 | Core ledger types, transaction structs, validation (upgraded from v7) |
+| `@midnight-ntwrk/onchain-runtime-v3` | 3.0.0 | Contract runtime (upgraded from v2) |
+| `@midnight-ntwrk/compact-js` | 2.5.0 | Compact language compiler integration |
+| `@midnight-ntwrk/compact-runtime` | 0.15.0 | Compact runtime execution |
+| `@midnight-ntwrk/wallet-sdk-facade` | 3.0.0 | Wallet facade for balancing/signing |
+
+---
+
+## 4. All Transaction Types You Can Create
+
+### 4.1 Deploy Transaction
+
+Deploys a new smart contract to the Midnight blockchain.
+
+| Function | Description |
+|----------|-------------|
+| `createUnprovenDeployTx()` | Build an unproven deployment transaction |
+| `createUnprovenDeployTxFromVerifierKeys()` | Build from pre-existing verifier keys |
+| `submitDeployTx()` | Full pipeline: prove -> balance -> submit -> finalize |
+| `deployContract()` | High-level helper returning a `DeployedContract` with callable interfaces |
+
+**What happens:** Runs the contract constructor, creates initial public + private state, generates ZK proof, balances fees, submits to chain, and waits for finalization.
+
+### 4.2 Call Transaction (Circuit Execution)
+
+Executes a circuit function on a deployed contract, updating state.
+
+| Function | Description |
+|----------|-------------|
+| `createUnprovenCallTx()` | Build an unproven call transaction |
+| `createUnprovenCallTxFromInitialStates()` | Build from specific initial states |
+| `submitCallTx()` | Full pipeline: prove -> balance -> submit -> wait for finalization |
+| `submitCallTxAsync()` | Non-blocking: submit and return immediately |
+
+**What happens:** Executes the circuit locally with witness functions, produces public + private outputs, generates ZK proof, balances fees, submits, and returns the result.
+
+### 4.3 Insert Verifier Key Transaction
+
+Adds a new verifier key to a deployed contract (circuit maintenance).
+
+| Function | Description |
+|----------|-------------|
+| `submitInsertVerifierKeyTx()` | Submit a verifier key insertion for a circuit |
+
+**Use case:** Upgrading circuit logic, adding new circuits to an existing contract.
+
+### 4.4 Remove Verifier Key Transaction
+
+Removes a verifier key from a deployed contract.
+
+| Function | Description |
+|----------|-------------|
+| `submitRemoveVerifierKeyTx()` | Submit a verifier key removal for a circuit |
+
+**Use case:** Deactivating old circuits, security maintenance.
+
+### 4.5 Replace Maintenance Authority Transaction
+
+Changes the signing key that controls contract maintenance.
+
+| Function | Description |
+|----------|-------------|
+| `submitReplaceAuthorityTx()` | Submit an authority replacement |
+
+**Use case:** Governance transfers, key rotation.
+
+### 4.6 Scoped (Batched) Transactions
+
+Multiple circuit calls batched into a single on-chain transaction.
+
+| Function | Description |
+|----------|-------------|
+| `withContractScopedTransaction()` | Execute multiple calls in a single transaction scope |
+
+**What happens:** Multiple circuit calls share state and are atomically submitted together. Now includes **identity validation** (`ScopedTransactionIdentityMismatchError`) to prevent silent state mismatches when batching calls across contracts.
+
+### Transaction Execution Phases
+
+Every transaction has two phases:
+
+| Phase | On Failure |
+|-------|------------|
+| **Guaranteed** | Transaction is rejected entirely (not included on-chain) |
+| **Fallible** | Transaction is included but marked with `FailFallible` status |
+
+Final statuses: `SucceedEntirely`, `FailEntirely`, `FailFallible`
+
+---
+
+## 5. Token / Coin Operations (Zswap Protocol)
+
+Midnight uses the **Zswap** protocol for token management with both private and public coins.
+
+### Shielded (Private) Coins
+
+- Ownership is encrypted and hidden on-chain
+- Operations: create, spend, merge, split
+- Types: `ShieldedCoinInfo`, `QualifiedShieldedCoinInfo`
+
+### Unshielded (Public) Coins
+
+- Ownership is visible on-chain (like standard UTXOs)
+- Types: `UnshieldedUtxo`, `UnshieldedBalance`
+- Query: `getUnshieldedBalances()`, `queryUnshieldedBalances()`
+
+### Key Zswap Functions (`zswap-utils.ts`)
+
+| Function | Purpose |
+|----------|---------|
+| `createZswapOutput()` | Create a coin output for a recipient |
+| `zswapStateToOffer()` | Convert local state to inputs/outputs/transients |
+| `zswapStateToNewCoins()` | Extract newly created coins |
+| `serializeCoinInfo()` / `deserializeCoinInfo()` | Coin serialization |
+| `encryptionPublicKeyForZswapState()` | Get encryption key |
+
+**Note:** `DEFAULT_SEGMENT_NUMBER = 0` remains hardcoded in `zswap-utils.ts:44`. All ZSwap items use segment 0 generators regardless of which fallible segment they're associated with. The comment notes this will change when Ledger provides segment utilities.
+
+### Wallet Operations
+
+| Method | Purpose |
+|--------|---------|
+| `walletProvider.balanceTx()` | Add fee inputs, change outputs, balance the transaction |
+| `walletProvider.getCoinPublicKey()` | Get Zswap coin public key |
+| `walletProvider.getEncryptionPublicKey()` | Get encryption public key |
+
+---
+
+## 6. Smart Contract Features
+
+### Compact Language Support
+
+- **Compact** is Midnight's privacy-preserving smart contract language
+- Compiles to JavaScript runtime + TypeScript declarations
+- CLI tools: `fetch-compactc` (download compiler) and `run-compactc` (run compilation)
+- Output includes: circuit logic, state constructors, type definitions, artifact paths
+
+### Contract Lifecycle
+
+```
+1. COMPILE    ->  Compact source -> JS runtime + ZK artifacts
+2. DEPLOY     ->  deployContract() -> on-chain contract + initial state
+3. DISCOVER   ->  findDeployedContract() -> load existing contract
+4. EXECUTE    ->  submitCallTx() -> run circuit, update state
+5. MAINTAIN   ->  Insert/remove verifier keys, replace authority
+6. QUERY      ->  getStates(), getUnshieldedBalances()
+7. SUBSCRIBE  ->  contractStateObservable(), unshieldedBalancesObservable()
+```
+
+### Contract State Model
+
+| State Type | Storage | Visibility |
+|------------|---------|------------|
+| **Contract State** (Ledger) | On-chain | Public |
+| **Zswap Chain State** | On-chain | Public (shielded coins are encrypted) |
+| **Private State** (Witness) | Local LevelDB | Private (AES-256-GCM encrypted) |
+
+### Example Contracts in the Repo
+
+| Contract | Location | Features |
+|----------|----------|----------|
+| **Counter** | `testkit-js-e2e/src/contract/` | Private state, witnesses, increment/decrement/reset |
+| **Simple** | `testkit-js-e2e/` | Basic contract without private state |
+| **Double-Counter** | `testkit-js-e2e/` | Multiple circuits |
+| **Block-Time** | `testkit-js-e2e/` | Block height tracking |
+| **Unshielded** | `testkit-js-e2e/` | Public token handling (mint, send variants) |
+
+---
+
+## 7. Zero-Knowledge Proof System
+
+### ZK Artifacts
+
+| Artifact | File Extension | Purpose |
+|----------|---------------|---------|
+| **Prover Key** | `.prover` | Used to generate proofs |
+| **Verifier Key** | `.verifier` | Used to verify proofs on-chain |
+| **ZKIR** | `.bzkir` | Zero-Knowledge Intermediate Representation |
+
+### Proof Generation Flow
+
+```
+1. Execute circuit locally -> produces UnprovenTransaction
+2. proofProvider.proveTx(unprovenTx) -> sends to proof server or DApp Connector
+3. Proof server POST /prove -> returns UnboundTransaction (proven)
+   OR DApp Connector wallet proves locally (WASM)
+4. walletProvider.balanceTx(provenTx) -> FinalizedTransaction
+5. midnightProvider.submitTx(finalizedTx) -> TransactionId
+```
+
+### Proof Providers
+
+| Provider | Environment | Source |
+|----------|-------------|--------|
+| `HttpClientProofProvider` | Browser + Node | HTTP proof server (`/check`, `/prove`) |
+| `DappConnectorProofProvider` | Browser | **NEW** Wallet-delegated proving via DApp Connector API |
+| `createProofProvider()` | Any | **NEW** Factory from ProvingProvider with optional CostModel |
+
+### ZK Config Providers
+
+| Provider | Environment | Source |
+|----------|-------------|--------|
+| `FetchZkConfigProvider` | Browser + Node | HTTP endpoint (`/keys/*.prover`, `/keys/*.verifier`, `/zkir/*.bzkir`) |
+| `NodeZkConfigProvider` | Node.js only | Local filesystem |
+
+---
+
+## 8. Blockchain Query & Streaming Capabilities
+
+### Query Methods (immediate)
+
+| Method | Returns |
+|--------|---------|
+| `queryContractState(address)` | Contract ledger state |
+| `queryZSwapAndContractState(address)` | Token balances + contract state |
+| `queryDeployContractState(address)` | Initial deployment state |
+| `queryUnshieldedBalances(address)` | Public token balances |
+
+### Watch Methods (wait indefinitely)
+
+| Method | Waits For |
+|--------|-----------|
+| `watchForContractState(address)` | Contract to appear on-chain |
+| `watchForDeployTxData(address)` | Deployment transaction finalization |
+| `watchForTxData(txId)` | Any transaction finalization |
+
+### Observable Streams (RxJS)
+
+| Observable | Streams |
+|------------|---------|
+| `contractStateObservable(address, config)` | Contract state changes |
+| `unshieldedBalancesObservable(address, config)` | Balance updates |
+
+### GraphQL Subscriptions (WebSocket)
+
+| Subscription | Streams |
+|-------------|---------|
+| `blocks(offset?)` | New blocks |
+| `contractActions(address, offset?)` | Contract state changes |
+| `shieldedTransactions(sessionId)` | Wallet-relevant transactions |
+| `unshieldedTransactions(address)` | Unshielded transaction events |
+| `zswapLedgerEvents(id?)` | Zswap state events |
+| `dustLedgerEvents(id?)` | DUST token events |
+
+---
+
+## 9. Private State & Security
+
+### Encryption
+
+| Property | Value |
+|----------|-------|
+| Algorithm | AES-256-GCM |
+| Storage Backend | LevelDB |
+| Default Password | Wallet's encryption public key |
+| Min Password Length | 16 characters |
+| Custom Password | Supported via `PrivateStoragePasswordProvider` |
+
+### Private State Provider API
+
+```typescript
+setContractAddress(address)        // Scope to contract
+set(privateStateId, state)         // Store private state
+get(privateStateId)                // Retrieve private state
+remove(privateStateId)             // Delete private state
+setSigningKey(address, key)        // Store maintenance key
+getSigningKey(address)             // Retrieve maintenance key
+clear()                            // Wipe all state
+```
+
+---
+
+## 10. Network Connectivity
+
+| Service | Protocol | Purpose |
+|---------|----------|---------|
+| **Indexer (queries)** | HTTP/HTTPS + GraphQL | Query chain state |
+| **Indexer (subscriptions)** | WebSocket + GraphQL-WS | Stream chain events |
+| **Proof Server** | HTTP/HTTPS (`/check`, `/prove`) | Generate ZK proofs |
+| **DApp Connector** | In-process | **NEW** Wallet-delegated proof generation |
+| **ZK Artifact Repo** | HTTP/HTTPS or filesystem | Prover/verifier keys |
+| **Midnight Node** | Via Wallet SDK Facade | Submit transactions |
+
+---
+
+## 11. Available Scripts
+
+| Command | Purpose |
+|---------|---------|
+| `yarn build` | Build all packages (Turbo) |
+| `yarn build:core` | Build core packages only |
+| `yarn build:testkit` | Build testkit only |
+| `yarn test` | Run all tests |
+| `yarn test:unit` | Run unit tests (exclude testkit) |
+| `yarn it` | Run integration tests |
+| `yarn e2e` | Run end-to-end tests (Docker) |
+| `yarn lint` / `yarn lint:fix` | ESLint |
+| `yarn check` | Type check + lint |
+| `yarn clean` | Clean build artifacts |
+| `yarn deploy` | Publish packages to npm |
+
+---
+
+## 12. Testing Infrastructure
+
+### Test Coverage
+
+- **26+ unit test files** across all packages
+- **14+ integration/E2E test files** covering complete flows
+- Test environments: Local (Docker), TestNet v2, QANet
+
+### Test Environments Supported
+
+| Environment | Type | Configuration |
+|-------------|------|---------------|
+| `local-test-environment` | Docker-based | Full local blockchain |
+| `testnet2-test-environment` | Remote | Midnight TestNet v2 |
+| `qanet-test-environment` | Remote | QA network |
+| `env-var-remote-test-environment` | Remote | Custom via env vars |
+
+### E2E Flows Tested
+
+1. Full contract lifecycle (deploy -> execute -> verify state)
+2. Scoped/batched transactions with identity validation
+3. Block time tracking contracts
+4. Stateless contracts
+5. SNARK/proof system upgrades
+6. Indexer observable subscriptions
+7. Unshielded token flows (mint + send variants)
+8. Direct proof server integration
+9. Custom color token operations
+
+---
+
+## 13. Error Handling
+
+| Error Type | Trigger |
+|------------|---------|
+| `TxFailedError` | Base transaction failure |
+| `CallTxFailedError` | Circuit call fails |
+| `DeployTxFailedError` | Deployment fails |
+| `InsertVerifierKeyTxFailedError` | Verifier key insertion fails |
+| `RemoveVerifierKeyTxFailedError` | Verifier key removal fails |
+| `ReplaceMaintenanceAuthorityTxFailedError` | Authority change fails |
+| `ContractTypeError` | Verifier key mismatch with on-chain state |
+| `IncompleteCallTxPrivateStateConfig` | Missing private state config |
+| `IncompleteFindContractPrivateStateConfig` | Private state ID/data mismatch |
+| `ScopedTransactionIdentityMismatchError` | **NEW** State mismatch during batched calls |
+
+---
+
+## 14. New in v4.x: DApp Connector Proof Provider
+
+The new `@midnight-ntwrk/midnight-js-dapp-connector-proof-provider` enables proof generation without a standalone proof server by delegating to the wallet via the DApp Connector API.
+
+### Two Abstraction Levels
+
+```typescript
+// High-level: full ProofProvider (prove + cost model)
+const proofProvider = dappConnectorProofProvider(walletApi, zkConfigProvider, costModel);
+
+// Low-level: just the ProvingProvider
+const provingProvider = dappConnectorProvingProvider(walletApi, zkConfigProvider);
+```
+
+### Key Properties
+
+- Uses minimal interface coupling: `Pick<WalletConnectedAPI, 'getProvingProvider'>`
+- Proving provider obtained once and cached (not per-call)
+- Enables fully in-browser dApp operation without external proof server
+
+---
+
+## 15. New in v4.x: Barrel Package
+
+The new `@midnight-ntwrk/midnight-js` barrel package provides a single import point:
+
+```typescript
+// Namespace import
+import { contracts, types, utils, networkId } from '@midnight-ntwrk/midnight-js';
+
+// Sub-path import (tree-shakeable)
+import { deployContract } from '@midnight-ntwrk/midnight-js/contracts';
+import { NetworkId } from '@midnight-ntwrk/midnight-js/network-id';
+```
+
+Intentionally excludes provider packages to keep imports granular for tree-shaking.
+
+---
+
+## 16. Key File Locations
+
+### Core Contract System
+
+| File | Purpose |
+|------|---------|
+| `packages/contracts/src/deploy-contract.ts` | High-level contract deployment |
+| `packages/contracts/src/find-deployed-contract.ts` | Contract discovery |
+| `packages/contracts/src/submit-call-tx.ts` | Call transaction submission |
+| `packages/contracts/src/submit-deploy-tx.ts` | Deploy transaction submission |
+| `packages/contracts/src/submit-insert-vk-tx.ts` | Verifier key insertion |
+| `packages/contracts/src/submit-remove-vk-tx.ts` | Verifier key removal |
+| `packages/contracts/src/submit-replace-authority-tx.ts` | Authority replacement |
+| `packages/contracts/src/submit-tx.ts` | Core transaction submission (blocking + async) |
+| `packages/contracts/src/unproven-call-tx.ts` | Unproven call construction |
+| `packages/contracts/src/unproven-deploy-tx.ts` | Unproven deploy construction |
+| `packages/contracts/src/get-states.ts` | State retrieval |
+| `packages/contracts/src/get-unshielded-balances.ts` | Balance queries |
+| `packages/contracts/src/transaction.ts` | Scoped transaction context |
+| `packages/contracts/src/internal/transaction.ts` | Scoped tx internals + identity validation |
+| `packages/contracts/src/tx-interfaces.ts` | Circuit/maintenance interfaces |
+| `packages/contracts/src/utils/zswap-utils.ts` | Token/coin operations |
+| `packages/contracts/src/utils/ledger-utils.ts` | Ledger utilities |
+
+### Type Definitions
+
+| File | Purpose |
+|------|---------|
+| `packages/types/src/midnight-types.ts` | Core blockchain types |
+| `packages/types/src/providers.ts` | Provider interface bundle |
+| `packages/types/src/public-data-provider.ts` | Public data queries/streams |
+| `packages/types/src/private-state-provider.ts` | Private state storage |
+| `packages/types/src/wallet-provider.ts` | Wallet operations |
+| `packages/types/src/proof-provider.ts` | Proof generation + `createProofProvider()` factory |
+| `packages/types/src/zk-config-provider.ts` | ZK artifact management |
+| `packages/types/src/midnight-provider.ts` | Node submission |
+| `packages/types/src/contract.ts` | Contract runtime types |
+| `packages/types/src/errors.ts` | Error types |
+
+### Provider Implementations
+
+| File | Purpose |
+|------|---------|
+| `packages/indexer-public-data-provider/src/indexer-public-data-provider.ts` | GraphQL indexer |
+| `packages/indexer-public-data-provider/schema.graphql` | GraphQL schema |
+| `packages/http-client-proof-provider/src/http-client-proof-provider.ts` | Proof server client |
+| `packages/dapp-connector-proof-provider/src/dapp-connector-proof-provider.ts` | **NEW** DApp Connector prover |
+| `packages/level-private-state-provider/src/level-private-state-provider.ts` | Encrypted state storage |
+| `packages/fetch-zk-config-provider/src/fetch-zk-config-provider.ts` | HTTP ZK artifacts |
+| `packages/node-zk-config-provider/src/node-zk-config-provider.ts` | Filesystem ZK artifacts |
+
+### Testing
+
+| File | Purpose |
+|------|---------|
+| `testkit-js/testkit-js/src/index.ts` | Testkit main exports |
+| `testkit-js/testkit-js/src/contract/providers.ts` | Provider initialization helpers |
+| `testkit-js/testkit-js/src/assertions.ts` | Test assertion utilities |
+| `testkit-js/testkit-js-e2e/test/contracts.it.test.ts` | Core contract lifecycle E2E |
+| `testkit-js/testkit-js-e2e/test/contracts.scopedtx.it.test.ts` | Scoped transaction E2E |
+| `testkit-js/testkit-js-e2e/test/unshielded.it.test.ts` | Unshielded token E2E |
+| `testkit-js/testkit-js-e2e/src/contract/witnesses.ts` | Example witness functions |
+
+---
+
+## 17. Summary -- What You Can Do With This Repo
+
+1. **Deploy smart contracts** to the Midnight blockchain with privacy-preserving ZK proofs
+2. **Call contract circuits** with typed arguments and get typed results back
+3. **Manage shielded (private) and unshielded (public) tokens** via the Zswap protocol
+4. **Query blockchain state** (contract state, token balances) via GraphQL
+5. **Stream real-time updates** via WebSocket subscriptions (blocks, contract events, balances)
+6. **Store encrypted private state** locally with AES-256-GCM
+7. **Generate and verify zero-knowledge proofs** via HTTP proof server or DApp Connector wallet
+8. **Maintain deployed contracts** (insert/remove verifier keys, replace authority)
+9. **Batch multiple operations** in scoped transactions with identity validation
+10. **Find and reconnect** to previously deployed contracts
+11. **Compile Compact contracts** via the CLI tool
+12. **Run comprehensive tests** (unit, integration, E2E) with Docker-based local environments
+13. **Build cross-platform dApps** -- the SDK works in both browser and Node.js environments
+14. **Import from a single barrel package** for simplified project setup
