@@ -6,13 +6,13 @@
 |-------|-------|
 | **Name** | `@midnight-ntwrk/midnight-js` |
 | **Description** | Midnight application development framework |
-| **Version** | 4.0.3 |
+| **Version** | 4.0.4 |
 | **License** | Apache-2.0 |
 | **Node.js** | >= 22 |
 | **Package Manager** | Yarn 4.12.0 |
 | **Build System** | Turbo v2.8.21 |
 | **Test Framework** | Vitest 4.1.2 |
-| **Language** | TypeScript 5.9.3 |
+| **Language** | TypeScript 6.0.2 |
 | **Bundler** | Rollup 4.59.0 |
 | **Linter** | ESLint 10.1.0 |
 
@@ -278,7 +278,8 @@ Midnight uses the **Zswap** protocol for token management with both private and 
 | **Simple** | `testkit-js-e2e/` | Basic contract without private state |
 | **Double-Counter** | `testkit-js-e2e/` | Multiple circuits |
 | **Block-Time** | `testkit-js-e2e/` | Block height tracking |
-| **Unshielded** | `testkit-js-e2e/` | Public token handling (mint, send variants) |
+| **Shielded** | `testkit-js-e2e/` | **NEW** Shielded token ops (mintAndBurnShielded, mintAndSendImmediateShielded) |
+| **Unshielded** | `testkit-js-e2e/` | Public token handling (mint, send variants, balance comparisons) |
 
 ---
 
@@ -441,9 +442,11 @@ clear()                            // Wipe all state
 4. Stateless contracts
 5. SNARK/proof system upgrades
 6. Indexer observable subscriptions
-7. Unshielded token flows (mint + send variants)
+7. Unshielded token flows (mint + send variants + balance comparisons)
 8. Direct proof server integration
 9. Custom color token operations
+10. **NEW** Shielded advanced operations (mint+burn, mint+send immediate)
+11. **NEW** Per-recipient encryption key resolution
 
 ---
 
@@ -503,7 +506,87 @@ Intentionally excludes provider packages to keep imports granular for tree-shaki
 
 ---
 
-## 16. Key File Locations
+## 16. v4.0.4: Security Fix — Per-Recipient Encryption Keys
+
+> **Note:** v4.0.3 was never published (release pipeline issues). v4.0.4 succeeds v4.0.2 directly.
+
+### The Phantom Balance Bug (#745)
+
+`zswapStateToOffer()` encrypted ALL coin outputs using the wallet's own encryption key, regardless of the actual recipient. When a contract called `shieldedBurnAddress()` to burn coins, the wallet discovered those burned coins as spendable balance, leading to "Failed to prove transaction" errors when users tried to spend phantom coins.
+
+### New Types & Constants
+
+```typescript
+// Resolves a CoinPublicKey to its encryption key
+type EncryptionPublicKeyResolver = (coinPublicKey: CoinPublicKey) => EncPublicKey | undefined;
+
+// Well-known shielded burn address (all zeros)
+const SHIELDED_BURN_COIN_PUBLIC_KEY: CoinPublicKey = '0'.repeat(64);
+
+// Valid Jubjub curve point for burn outputs (derived via SHA-256)
+const BURN_ENCRYPTION_PUBLIC_KEY: EncPublicKey =
+  'f5b9fa49d3c4f06582dab6ba45c85f6b1927873105b4c8cf363b9b57ca910f65';
+```
+
+### New Functions
+
+```typescript
+// Creates a resolver that handles wallet's key, burn address, and optional additional mappings
+createEncryptionPublicKeyResolver(
+  walletCoinPublicKey: CoinPublicKey,
+  walletEncryptionPublicKey: EncPublicKey,
+  additionalCoinEncPublicKeyMappings?: ReadonlyMap<CoinPublicKey, EncPublicKey>
+): EncryptionPublicKeyResolver;
+
+// Creates a resolver from a ZswapLocalState, validating the coin public key
+encryptionPublicKeyResolverForZswapState(
+  zswapState: ZswapLocalState,
+  walletCoinPublicKey: CoinPublicKey,
+  walletEncryptionPublicKey: EncPublicKey,
+  additionalCoinEncPublicKeyMappings?: ReadonlyMap<CoinPublicKey, EncPublicKey>
+): EncryptionPublicKeyResolver;
+```
+
+### Resolver Behavior
+
+1. Wallet's own key → wallet's encryption key
+2. Shielded burn address (`'0'.repeat(64)`) → `BURN_ENCRYPTION_PUBLIC_KEY`
+3. Additional mappings → user-provided encryption key for third-party recipients
+4. Unmapped key → throws "Unable to resolve encryption public key for recipient"
+
+### Updated API (Backward-Compatible)
+
+`zswapStateToOffer()` second parameter widened from `EncPublicKey` to `EncPublicKey | EncryptionPublicKeyResolver`. Passing a plain `EncPublicKey` preserves v4.0.2 behavior.
+
+New optional `additionalCoinEncPublicKeyMappings` field added to:
+- `CallOptionsBase` — for circuit call transactions
+- `DeployTxOptionsBase` / `DeployContractOptionsBase` — for deploy transactions
+- `ScopedTransactionOptions` — for batched scoped transactions
+- `TransactionContext.getAdditionalMappings()` — retrieves scoped mappings
+
+---
+
+## 17. v4.0.4: Browser Compatibility & Compact Fetch
+
+### Browser `timingSafeEqual` Fallback
+
+`crypto.timingSafeEqual` is unavailable in browser contexts. The `level-private-state-provider` now includes a constant-time XOR comparison fallback, eliminating the need for browser polyfills.
+
+### GitHub Token for Compact Fetch
+
+The `fetchCompact` utility now reads the `GITHUB_TOKEN` environment variable:
+- Increases GitHub API rate limit from 60 → 5,000 requests/hour
+- Enables access to private Compact releases
+- No code changes required — environment variable is picked up automatically
+
+```bash
+export GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# Compact fetch automatically uses the token
+```
+
+---
+
+## 18. Key File Locations
 
 ### Core Contract System
 
@@ -564,11 +647,14 @@ Intentionally excludes provider packages to keep imports granular for tree-shaki
 | `testkit-js/testkit-js-e2e/test/contracts.it.test.ts` | Core contract lifecycle E2E |
 | `testkit-js/testkit-js-e2e/test/contracts.scopedtx.it.test.ts` | Scoped transaction E2E |
 | `testkit-js/testkit-js-e2e/test/unshielded.it.test.ts` | Unshielded token E2E |
+| `testkit-js/testkit-js-e2e/test/shielded.advanced.it.test.ts` | **NEW** Shielded mint+burn, mint+send E2E |
+| `testkit-js/testkit-js-e2e/test/unshielded.balance.it.test.ts` | **NEW** Unshielded balance comparison E2E |
+| `packages/contracts/src/test/enc-pub-key-resolver.test.ts` | **NEW** Encryption key resolver unit tests |
 | `testkit-js/testkit-js-e2e/src/contract/witnesses.ts` | Example witness functions |
 
 ---
 
-## 17. Summary -- What You Can Do With This Repo
+## 19. Summary -- What You Can Do With This Repo
 
 1. **Deploy smart contracts** to the Midnight blockchain with privacy-preserving ZK proofs
 2. **Call contract circuits** with typed arguments and get typed results back
@@ -582,5 +668,6 @@ Intentionally excludes provider packages to keep imports granular for tree-shaki
 10. **Find and reconnect** to previously deployed contracts
 11. **Compile Compact contracts** via the CLI tool
 12. **Run comprehensive tests** (unit, integration, E2E) with Docker-based local environments
-13. **Build cross-platform dApps** -- the SDK works in both browser and Node.js environments
+13. **Build cross-platform dApps** -- the SDK works in both browser and Node.js environments (with `timingSafeEqual` fallback)
 14. **Import from a single barrel package** for simplified project setup
+15. **Handle per-recipient encryption** for shielded outputs (burn addresses, third-party recipients)

@@ -2,7 +2,7 @@
 
 > Quick-reference companion to `midnight-transactions-deep-dive.md`.
 > Covers full transaction anatomy, lifecycle, WASM API, multi-party patterns, and key gotchas.
-> Updated for: ledger v8.0.3, midnight-js v4.0.3, midnight-wallet v3.0.0, midnight-zk (latest)
+> Updated for: ledger v8.0.3, midnight-js v4.0.4, midnight-wallet v3.0.0, midnight-zk (latest)
 
 ---
 
@@ -427,6 +427,13 @@ const transient = ZswapTransient.newFromContractOwnedOutput(coin, segment?, outp
 const offer = ZswapOffer.fromInput(input, type?, value?)
 const offer2 = ZswapOffer.fromOutput(output, type?, value?)
 const merged = offer.merge(offer2)
+
+// v4.0.4: Per-recipient encryption for zswapStateToOffer()
+// Second param now accepts EncPublicKey | EncryptionPublicKeyResolver
+const resolver = createEncryptionPublicKeyResolver(
+  walletCoinPublicKey, walletEncryptionPublicKey, additionalMappings?
+)
+const offer3 = zswapStateToOffer(zswapLocalState, resolver, addressAndChainState?)
 ```
 
 ### Unshielded Construction
@@ -492,7 +499,7 @@ strictness.verifySignatures = true
 
 ## 14. JS SDK vs Wallet Scope
 
-| Concern | midnight-js (SDK v4.0.3) | midnight-wallet (v3.0.0) |
+| Concern | midnight-js (SDK v4.0.4) | midnight-wallet (v3.0.0) |
 |---------|------------------|-----------------|
 | Primary purpose | Contract interactions | Value transfers & multi-party |
 | Who uses it | DApp developers | Wallet infrastructure |
@@ -535,6 +542,10 @@ strictness.verifySignatures = true
 | CircuitField trait | (new) | Generic prime field support across curves |
 | IVC framework | (new) | Constant-size proofs for chains of computations |
 | zkir-v3 typed inputs | Untyped IR | Native scalars and JubjubPoint types in IR |
+| Configurable arith columns | Fixed layout | Flexible performance/space trade-offs |
+| Prover/verifier linearization | Vanishing argument | Reduced proof size, subsumes vanishing checks |
+| LogUp with selectors | Basic LogUp | Restricts which rows participate in lookups |
+| `fewer-point-sets` feature | Full point sets | Reduced verifier MSM length |
 
 ### Circuit Costs (rows)
 
@@ -564,7 +575,7 @@ What gets signed: `IntentHash = hash(erased_intent)`. The intent is erased (proo
 You never set `segment_id = 0` on an intent. Segment 0 is the guaranteed ZSwap offer at the transaction level. Intents start at segment 1+. If you try `intent.bind(0)`, it errors.
 
 ### ZSwap items all use segment 0 generators by default
-In midnight-js, `DEFAULT_SEGMENT_NUMBER = 0` is hardcoded for all ZSwap items (still unchanged in v4.0.3). This means all shielded coins use the same Pedersen generators regardless of which fallible segment they're associated with.
+In midnight-js, `DEFAULT_SEGMENT_NUMBER = 0` is hardcoded for all ZSwap items (still unchanged in v4.0.4). This means all shielded coins use the same Pedersen generators regardless of which fallible segment they're associated with.
 
 ### Merge requires same type-state
 You can only merge two transactions with identical `<S, P, B>` type parameters. You can't merge a proven tx with an unproven one.
@@ -587,7 +598,7 @@ Previously, coins used in a failed shielded transaction remained "spent" locally
 ### Fee calculation is now split (wallet v3.0.0)
 `calculateFee()` is context-free (transaction data only). `estimateFee()` is wallet-aware and can throw `InsufficientFundsError`. Use `estimateFee` for user-facing estimates.
 
-### Scoped transactions now validate identity (JS SDK v4.0.3)
+### Scoped transactions now validate identity (JS SDK v4.0.2+)
 `withContractScopedTransaction` now validates `CachedStateIdentity` between calls, throwing `ScopedTransactionIdentityMismatchError` if the on-chain state changed between batched calls.
 
 ### DApp Connector proving caches the provider
@@ -601,3 +612,12 @@ Contracts now receive `last_block_time` in their `BlockContext`, enabling time-b
 
 ### Transaction cost model is now v4
 The cost model includes `parallelism_factor: 4` and explicit `baseline_cost` with compute time. Transaction limits are tagged `[v2]`.
+
+### Burn outputs MUST use BURN_ENCRYPTION_PUBLIC_KEY (v4.0.4 fix)
+Before v4.0.4, `zswapStateToOffer()` encrypted ALL coin outputs with the wallet's own encryption key — including burn outputs sent to `shieldedBurnAddress()`. This caused the wallet to discover burned coins as spendable balance (phantom balance bug #745), leading to "Failed to prove transaction" errors. In v4.0.4, use `EncryptionPublicKeyResolver` or `createEncryptionPublicKeyResolver()` to encrypt each output with the correct recipient's key. Burn address `'0'.repeat(64)` automatically maps to `BURN_ENCRYPTION_PUBLIC_KEY`.
+
+### v4.0.3 was never published
+Due to release pipeline issues, v4.0.3 was unpublished. v4.0.4 succeeds v4.0.2 directly. If you see v4.0.3 references in old code, treat them as v4.0.2.
+
+### DEFAULT_SEGMENT_NUMBER = 0 is STILL hardcoded (v4.0.4)
+In `zswap-utils.ts:44`, all ZSwap items still use segment 0 generators regardless of fallible segment association. This has not changed in v4.0.4.
