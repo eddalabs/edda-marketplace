@@ -94,4 +94,4 @@ Drop markdown files in `plugins/<plugin-name>/docs/` and reference them in the p
 
 1. Create `plugins/<name>/` with `.claude-plugin/plugin.json`, `skills/`, and `docs/`
 2. Add the plugin entry to `.claude-plugin/marketplace.json`
-3. Update this README
+3. Update this README.
