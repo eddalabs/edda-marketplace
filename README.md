@@ -50,6 +50,41 @@ Knowledge base skills for building on the Midnight blockchain.
 
 Targets: ledger v8.0.3, midnight-js v4.0.4, midnight-wallet v3.0.0
 
+---
+
+### `web2` — Full-Stack Web2+Web3 Development
+
+Knowledge base skills and MCP servers for building full-stack Midnight DApps with Web2 infrastructure.
+
+**Skill: `/web2-starter`**
+- Full-stack project structure and architecture reference
+- Covers the three-service split: React frontend (Vite + Clerk), Convex backend (real-time DB), Fastify bot server (Inngest worker)
+- Architecture patterns: intent tracking, durable workflows, HD wallet derivation, dust management
+- Environment setup, deployment (Vercel + Docker + Convex), and extension guides
+- Based on: https://github.com/eddalabs/midnight-starter-template-full-stack
+
+**Skill: `/web2-docs`**
+- Web2 technology documentation navigator
+- Fetches official docs from Convex, Inngest, Clerk, and Fastify
+- Bridges generic Web2 docs to the Midnight DApp context
+
+**MCP Servers included:**
+
+| Server | Type | Purpose |
+|--------|------|---------|
+| `convex` | stdio (`npx convex mcp start`) | Convex schema introspection, function management, deployment |
+| `clerk` | HTTP (`https://mcp.clerk.com/mcp`) | Clerk authentication API access |
+
+**Documentation included:**
+
+| Document | Covers |
+|----------|--------|
+| `full-stack-starter-template.md` | Complete monorepo structure, architecture, all three services |
+| `convex-patterns.md` | Schema design, intent tracking, reactive queries, Clerk auth |
+| `inngest-bot-patterns.md` | Durable workflows, bot pool, task execution, dust management |
+
+---
+
 ## Installation
 
 ### CLI (Claude Code)
@@ -60,6 +95,7 @@ Targets: ledger v8.0.3, midnight-js v4.0.4, midnight-wallet v3.0.0
 
 # Install plugins
 /plugin install midnight
+/plugin install web2
 ```
 
 Requires read access to this repository.
@@ -69,6 +105,8 @@ Requires read access to this repository.
 Download or build the `midnight-plugin.zip` and upload it via the Cowork plugin upload interface.
 
 ## Usage
+
+### Midnight plugin
 
 ```
 # Ask about official docs
@@ -82,6 +120,16 @@ Download or build the `midnight-plugin.zip` and upload it via the Cowork plugin 
 
 # Scaffold a new project or add features
 /midnight-starter Where should I put my new contract's witness file?
+```
+
+### Web2 plugin
+
+```
+# Full-stack project structure and architecture
+/web2-starter How do I add a new Inngest workflow for my contract?
+
+# Web2 technology docs
+/web2-docs How do I set up Convex HTTP actions with authentication?
 ```
 
 ## For maintainers
