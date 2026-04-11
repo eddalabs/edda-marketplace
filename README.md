@@ -132,6 +132,22 @@ Download or build the `midnight-plugin.zip` and upload it via the Cowork plugin 
 /web2-docs How do I set up Convex HTTP actions with authentication?
 ```
 
+## Recommended Plugins from Other Marketplaces
+
+These plugins complement the Edda Labs ecosystem and are worth installing alongside ours:
+
+| Plugin | Marketplace | Description |
+|--------|-------------|-------------|
+| `frontend-design` | `claude-plugins-official` | Create distinctive, production-grade frontend interfaces with high design quality. Generates creative, polished code that avoids generic AI aesthetics. |
+
+```bash
+# Install from the official marketplace
+/plugin marketplace add claude-plugins-official
+/plugin install frontend-design
+```
+
+---
+
 ## For maintainers
 
 ### Adding docs to an existing plugin
