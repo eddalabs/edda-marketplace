@@ -160,7 +160,7 @@ yourapp-cli/
 - **`api.ts`** is the core SDK integration layer — wallet creation, contract deploy/join, circuit calls, provider configuration, balance monitoring
 - **`cli.ts`** is the interactive menu — delegates to `api.ts` for all operations
 - **`common-types.ts`** defines circuit types, provider types, contract types, private state ID, user actions, and derived state
-- **`config.ts`** defines network configs with a shared interface: `{ logDir, indexer, indexerWS, node, proofServer }`
+- **`config.ts`** defines network configs with a shared interface: `{ logDir, indexerUri, indexerWsUri, substrateNodeUri, proverServerUri }` (note: the Lace wallet's `Configuration` type uses these exact property names — not `indexer`, `indexerWS`, `node`, `proofServer`)
 - **One TUI entry file per environment** (`tui_standalone.ts`, `tui_preview.ts`, `tui_preprod.ts`) — each handles Docker orchestration and health checks
 - **`.env_template`** documents required environment variables (mnemonic, addresses)
 - **Docker Compose files** for proof server and standalone network
@@ -267,7 +267,11 @@ Each Midnight feature is a self-contained module with:
 - Theme provider with dark/light/system modes, persisted to localStorage
 
 **Vite config essentials:**
-- Node polyfills (buffer, process)
+- Node polyfills (buffer, process) — **`buffer` must be installed as a dependency** and configured in Vite:
+  - `pnpm add buffer`
+  - Add `buffer: 'buffer/'` to `resolve.alias`
+  - Add `'buffer'` to `optimizeDeps.include`
+  - Without this, you'll get `Module "buffer" has been externalized for browser compatibility`
 - WASM support
 - CommonJS compatibility
 - TanStack Router plugin for route generation
@@ -350,5 +354,7 @@ See: `DEPLOYMENT_PROCEDURE.md` and `vercel.json` in repo root
 6. Create frontend module with `api/contexts/hooks/` structure
 7. Add route and page
 8. Add tests
+
+**Important:** See `docs/integration-gotchas.md` for hard-won lessons about buffer polyfills, wallet discovery, proof server CORS, React render loops, and other non-obvious pitfalls.
 
 For current setup instructions and dependency versions, always refer to the repository: https://github.com/eddalabs/midnight-starter-template

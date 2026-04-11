@@ -337,6 +337,7 @@ Midnight uses the **Zswap** protocol for token management with both private and 
 | Method | Waits For |
 |--------|-----------|
 | `watchForContractState(address)` | Contract to appear on-chain |
+| `watchForUnshieldedBalances(address)` | Unshielded balance updates |
 | `watchForDeployTxData(address)` | Deployment transaction finalization |
 | `watchForTxData(txId)` | Any transaction finalization |
 
@@ -346,6 +347,8 @@ Midnight uses the **Zswap** protocol for token management with both private and 
 |------------|---------|
 | `contractStateObservable(address, config)` | Contract state changes |
 | `unshieldedBalancesObservable(address, config)` | Balance updates |
+
+**Important:** Both observable methods require a `config` parameter (e.g., `{ type: 'latest' }`). Omitting it causes a runtime error. The `PublicDataProvider` interface requires all query, watch, and observable methods — custom wrappers must delegate all of them.
 
 ### GraphQL Subscriptions (WebSocket)
 
@@ -375,14 +378,23 @@ Midnight uses the **Zswap** protocol for token management with both private and 
 ### Private State Provider API
 
 ```typescript
-setContractAddress(address)        // Scope to contract
+// Basic CRUD
+setContractAddress(address)        // Scope to contract (called by SDK during deploy/join)
 set(privateStateId, state)         // Store private state
 get(privateStateId)                // Retrieve private state
 remove(privateStateId)             // Delete private state
 setSigningKey(address, key)        // Store maintenance key
 getSigningKey(address)             // Retrieve maintenance key
 clear()                            // Wipe all state
+
+// NEW in v4.0.2 — required additional methods
+exportPrivateStates(options?)      // Export private states for backup/migration
+importPrivateStates(data, options?) // Import previously exported states
+exportSigningKeys(options?)        // Export signing keys for backup
+importSigningKeys(data, options?)  // Import previously exported signing keys
 ```
+
+**Note:** In-memory providers must implement all methods. The export/import methods can be stubs that throw for development, but `setContractAddress` must be functional — the SDK calls it during contract deployment and joining.
 
 ---
 
@@ -467,9 +479,57 @@ clear()                            // Wipe all state
 
 ---
 
-## 14. New in v4.x: DApp Connector Proof Provider
+## 14. DApp Connector API — Correct Method Names (v4.0.1+)
+
+The `@midnight-ntwrk/dapp-connector-api` v4.0.1 renamed all methods to use `get` prefixes. The old names no longer exist at runtime.
+
+### Connected API Methods
+
+| Method | Returns |
+|--------|---------|
+| `connectedAPI.getDustAddress()` | Dust wallet address |
+| `connectedAPI.getDustBalance()` | Dust token balance |
+| `connectedAPI.getShieldedAddresses()` | `{ shieldedCoinPublicKey, ... }` |
+| `connectedAPI.getShieldedBalances()` | Shielded token balances |
+| `connectedAPI.getUnshieldedAddress()` | Unshielded wallet address |
+| `connectedAPI.getUnshieldedBalances()` | Unshielded token balances |
+| `connectedAPI.getConnectionStatus()` | Connection status |
+| `connectedAPI.getConfiguration()` | `{ indexerUri, indexerWsUri, proverServerUri, substrateNodeUri }` |
+| `connectedAPI.getProvingProvider()` | Wallet-delegated proving (newer API, see §15 caveats) |
+| `connectedAPI.balanceUnsealedTransaction(tx, {})` | Balance a transaction (second `{}` arg is required) |
+| `connectedAPI.submitTransaction(tx)` | Submit a finalized transaction |
+
+### Configuration Property Names
+
+The `Configuration` object returned by `getConfiguration()` uses these exact names:
+
+| Property | Purpose |
+|----------|---------|
+| `indexerUri` | HTTP indexer endpoint |
+| `indexerWsUri` | WebSocket indexer endpoint |
+| `proverServerUri` | Proof server endpoint (usually local) |
+| `substrateNodeUri` | Substrate node RPC endpoint |
+
+### Wallet Discovery (CAIP-372)
+
+Lace injects under `window.midnight` using **UUID keys** per CAIP-372 — not the string `"lace"`. Discover wallets by scanning `name` or `rdns` properties:
+
+```typescript
+function findWallet(nameOrRdns: string): DAppConnectorWalletAPI | undefined {
+  const lower = nameOrRdns.toLowerCase();
+  return Object.values(window.midnight ?? {}).find(
+    (w) => w.name?.toLowerCase().includes(lower) || w.rdns?.toLowerCase().includes(lower),
+  );
+}
+```
+
+---
+
+## 15. New in v4.x: DApp Connector Proof Provider
 
 The new `@midnight-ntwrk/midnight-js-dapp-connector-proof-provider` enables proof generation without a standalone proof server by delegating to the wallet via the DApp Connector API.
+
+**Caveat:** `getProvingProvider()` has known issues in some versions — the proxy object may be missing the `check` method, causing WASM unreachable traps. For reliable proving, use `HttpClientProofProvider` with a local proof server (see §14 Configuration for `proverServerUri`). Direct HTTP calls to remote proof servers (e.g., `https://proof-server.preprod.midnight.network`) from localhost are blocked by CORS.
 
 ### Two Abstraction Levels
 
@@ -506,7 +566,49 @@ Intentionally excludes provider packages to keep imports granular for tree-shaki
 
 ---
 
-## 16. v4.0.4: Security Fix — Per-Recipient Encryption Keys
+## 16. WalletProvider / MidnightProvider Construction Pattern
+
+Building the wallet and midnight providers from the DApp Connector API is the most error-prone area. Key patterns:
+
+### getCoinPublicKey
+
+Comes from `getShieldedAddresses()`, not a direct method:
+
+```typescript
+const shieldedAddresses = await connectedAPI.getShieldedAddresses();
+const coinPublicKey = shieldedAddresses.shieldedCoinPublicKey;
+```
+
+### balanceTx
+
+Requires serialize → wallet call → deserialize. The empty `{}` second arg to `balanceUnsealedTransaction` is critical:
+
+```typescript
+const serializedTx = toHex(tx.serialize());
+const balanced = await connectedAPI.balanceUnsealedTransaction(serializedTx, {});
+return Transaction.deserialize(balanced.signature, balanced.proof, balanced.binding, fromHex(balanced.tx));
+```
+
+### submitTx
+
+```typescript
+const serializedTx = toHex(tx.serialize());
+await connectedAPI.submitTransaction(serializedTx);
+const txId = tx.identifiers()[0];
+```
+
+### Minting — Recipient Address
+
+Contract circuits reject zero-byte addresses (`"Invalid Receiver"`). Use the wallet's real key:
+
+```typescript
+const shieldedAddresses = await connectedAPI.getShieldedAddresses();
+const to = { left: { bytes: fromHex(shieldedAddresses.shieldedCoinPublicKey) } };
+```
+
+---
+
+## 17. v4.0.4: Security Fix — Per-Recipient Encryption Keys
 
 > **Note:** v4.0.3 was never published (release pipeline issues). v4.0.4 succeeds v4.0.2 directly.
 
@@ -566,7 +668,7 @@ New optional `additionalCoinEncPublicKeyMappings` field added to:
 
 ---
 
-## 17. v4.0.4: Browser Compatibility & Compact Fetch
+## 18. v4.0.4: Browser Compatibility & Compact Fetch
 
 ### Browser `timingSafeEqual` Fallback
 
@@ -586,7 +688,7 @@ export GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 ---
 
-## 18. Key File Locations
+## 19. Key File Locations
 
 ### Core Contract System
 
@@ -654,7 +756,7 @@ export GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 ---
 
-## 19. Summary -- What You Can Do With This Repo
+## 20. Summary -- What You Can Do With This Repo
 
 1. **Deploy smart contracts** to the Midnight blockchain with privacy-preserving ZK proofs
 2. **Call contract circuits** with typed arguments and get typed results back
