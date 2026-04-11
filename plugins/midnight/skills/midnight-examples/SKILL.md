@@ -37,3 +37,4 @@ The following example references are available in the plugin's `docs/` directory
 3. **Note constraints.** When referencing patterns involving ZK circuit limitations, explain why the pattern exists.
 4. **Always link to the source repo** so users can see the current implementation.
 5. **Don't assume versions.** The example repos evolve. Point users to the repo's README and package.json for current versions and setup instructions.
+6. **Reference integration gotchas.** When discussing frontend/UI patterns, also consult `docs/integration-gotchas.md` for common pitfalls (React render loops, wallet discovery, proof server CORS, buffer polyfills) that apply across all Midnight DApps.

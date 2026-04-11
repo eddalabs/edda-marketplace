@@ -13,7 +13,8 @@ The following documents are available in the plugin's `docs/` directory. Read th
 - `docs/midnight-overview.md` — Architecture overview, four repositories (ledger, midnight-js, wallet, zk), how they connect, and navigation guide. Start here for broad questions.
 - `docs/midnight-transactions-deep-dive.md` — Complete transaction deep dive: glossary, asset representation, transaction primitives, lifecycle from intent to finality, creation at low/mid/high level, wallet types, contract interactions, ZK proof system, cross-layer mapping.
 - `docs/midnight-transaction-cheat-sheet.md` — Quick-reference for transaction anatomy, lifecycle, WASM API, multi-party patterns, and key gotchas.
-- `docs/midnightjs-REPOSITORY_REPORT.md` — midnight-js SDK (v4.0.4) monorepo structure, all packages, provider architecture, contract interaction patterns, testing toolkit.
+- `docs/midnightjs-REPOSITORY_REPORT.md` — midnight-js SDK (v4.0.4) monorepo structure, all packages, provider architecture, contract interaction patterns, DApp Connector API method names (v4.0.1+), wallet/midnight provider construction, testing toolkit.
+- `docs/integration-gotchas.md` — Hard-won integration lessons: buffer polyfills, correct API method names, wallet discovery (CAIP-372), proof server CORS, React render loop pitfalls, provider interface requirements, minting address gotchas.
 
 ## How to respond
 
