@@ -1,7 +1,7 @@
 # Midnight: Overview & Navigation Guide
 
 > Start here. This document explains what Midnight is, how the tooling is structured, and where to find detailed information in the companion notes.
-> Updated for: ledger v8.0.3, midnight-js v4.0.4, midnight-wallet v3.0.0, midnight-zk (latest)
+> Updated for: ledger v8.0.3 (main; v8.1.0 released, v9.0.1.0-alpha.1 on ledger-9 branch), midnight-js v4.1.0, midnight-wallet facade v4.0.0 / wallet-sdk barrel v1.0.0, midnight-zk (proofs 0.8.0, circuits 7.0.0, curves 0.3.0, zk_stdlib 2.1.0)
 
 ---
 
@@ -28,75 +28,80 @@ All source code lives in `/home/erick/midnight/` as four independent git reposit
 DApp Developer
   |
   v
-midnight-js (TypeScript SDK, v4.0.4)
+midnight-js (TypeScript SDK, v4.1.0)
   |                          |
   | depends on               | delegates proving/balancing to
   v                          v
-@midnight-ntwrk/ledger-v8   midnight-wallet (TypeScript, v3.0.0)
-(WASM compiled from Rust)      |
+@midnight-ntwrk/ledger-v8   midnight-wallet (TypeScript, facade v4.0.0,
+(8.0.3 in JS;                  wallet-sdk barrel v1.0.0)
+ 8.1.0 in wallet)             |
   |                            | uses
   | built from                 v
-  v                          @midnight-ntwrk/ledger-v8
-midnight-ledger (Rust, v8.0.3)
+  v                          @midnight-ntwrk/ledger-v8 (^8.1.0)
+midnight-ledger (Rust, v8.0.3 main;
+  v8.1.0 released; v9.0.1.0-alpha.1 on ledger-9)
   |
   | proof system from
   v
-midnight-zk (Rust, proofs v0.7.0, circuits v6.0.0)
+midnight-zk (Rust, proofs v0.8.0, circuits v7.0.0,
+             curves v0.3.0, zk_stdlib v2.1.0)
 ```
 
-### midnight-ledger (Rust, v8.0.3)
-The core blockchain logic. 24 crates covering transaction types, validation, state management, and ZK verification.
+### midnight-ledger (Rust, v8.0.3 main; v8.1.0 released)
+The core blockchain logic. 24 crates covering transaction types, validation, state management, and ZK verification. Main branch is still at v8.0.3; v8.1.0 has been published as a release (WASM bindings for finer wallet control + event content exposure) and is what midnight-wallet 4.0.0 now depends on. A v9.0.1.0-alpha.1 exists on the `ledger-9` branch (with onchain-runtime 4.0.0, zswap 9.0.0) — not production-ready.
 
 | Key Crate | Purpose |
 |-----------|---------|
 | `ledger` | Transaction assembly, semantics (seal/bind/merge/prove/verify), validation |
 | `zswap` | Shielded coin protocol — commitments, nullifiers, Merkle tree, spend/output/sign proofs |
 | `coin-structure` | Token types, coin data, user/contract addresses |
-| `storage-core` / `storage` | Merkle-ized state storage with arena allocator and smart pointers |
-| `onchain-vm` / `onchain-runtime` | Contract execution VM with cost model, BlockContext, transcripts |
+| `storage-core` / `storage` | Merkle-ized state storage with arena allocator and smart pointers (storage-core 1.1.0 adds layout v2: no refcounting, GC disabled) |
+| `onchain-vm` / `onchain-runtime` | Contract execution VM with cost model, BlockContext, transcripts (3.0.0 main; 3.1.0 adds `findPathForLeaf` range/hash scanning) |
 | `base-crypto` / `transient-crypto` | SHA-256, Poseidon, Pedersen commitments, Schnorr signatures, encryption |
-| `zkir` / `zkir-v3` | Zero-Knowledge Intermediate Representation (v3 adds typed inputs) |
+| `zkir` / `zkir-v3` | Zero-Knowledge Intermediate Representation (v3 adds typed inputs; still in the ledger workspace, RC unpublished — note: the *midnight-zk* repo no longer ships a `zkir` crate, see §2.4) |
 | `ledger-wasm` | WebAssembly bindings exposing the Rust types to TypeScript |
 
-### midnight-js (TypeScript, v4.0.4)
-The official SDK for building dApps. 13 packages in a Yarn/Turbo monorepo.
+### midnight-js (TypeScript, v4.1.0)
+The official SDK for building dApps. **14 packages** in a Yarn/Turbo monorepo (Yarn 4.14.1).
 
 | Key Package | Purpose |
 |-------------|---------|
 | `midnight-js` | Barrel package re-exporting contracts, types, utils, networkId |
 | `contracts` | `deployContract()`, `submitCallTx()`, `findDeployedContract()`, scoped transactions |
 | `types` | Provider interfaces (`MidnightProviders`), error types, transaction types |
-| `indexer-public-data-provider` | GraphQL + WebSocket client for querying/streaming chain state |
+| `protocol` | **NEW (v4.1.0)** Re-exports protocol/ledger/compact-runtime types under one barrel (`@midnight-ntwrk/midnight-js-protocol`, with `/ledger` and `/compact-runtime` subpaths) |
+| `indexer-public-data-provider` | GraphQL + WebSocket client for querying/streaming chain state (Apollo 4.1.6) |
 | `http-client-proof-provider` | HTTP client for external proof server |
 | `dapp-connector-proof-provider` | Wallet-delegated proving via DApp Connector API |
-| `level-private-state-provider` | Encrypted local state storage (LevelDB + AES-256-GCM) |
-| `compact` | Compact compiler fetch/run CLI tools |
+| `level-private-state-provider` | Encrypted local state storage (LevelDB + AES-256-GCM, **PBKDF2** password verifier as of v4.1.0) |
+| `compact` | Compact compiler fetch/run CLI tools (compactc 0.31.0) |
 
-### midnight-wallet (TypeScript, v3.0.0)
-The wallet SDK implementing key management, coin selection, balancing, signing, and proving.
+### midnight-wallet (TypeScript, facade v4.0.0; wallet-sdk barrel v1.0.0)
+The wallet SDK implementing key management, coin selection, balancing, signing, and proving. All wallet packages now require `@midnight-ntwrk/ledger-v8 ^8.1.0`. Balancing internals were refactored to use the new ledger builder API (`Transaction.addIntent` / `Transaction.addZswapOffer`) instead of post-construction mutation.
 
 | Key Package | Purpose |
 |-------------|---------|
-| `facade` | Unified API combining all three wallet types |
+| `wallet-sdk` | **NEW** Barrel package (v1.0.0) re-exporting all wallet packages with extensive subpath exports (`/indexer-client`, `/node-client`, `/prover-client`, `/runtime`, `/utilities`, plus nested `/v1`, `/effect`, `/balancer`, `/proving`, `/simulation`, etc.) |
+| `facade` | Unified API combining all three wallet types (v4.0.0) |
 | `shielded-wallet` | ZK-based private token management |
-| `unshielded-wallet` | Transparent UTXO management |
-| `dust-wallet` | Fee token management and fee calculation |
-| `capabilities` | Coin selection, transaction balancing, proving, submission |
+| `unshielded-wallet` | Transparent UTXO management. `TransactionHistoryStorage` interface moved out — now lives in `abstractions` |
+| `dust-wallet` | Fee token management and fee calculation (v4.0.0). `CoinSelection<TInput>` simplified to polymorphic `CoinSelection`; zero-value coin handling fixed; `computeBalancingRecipe` now keys by `token.nonce` |
+| `abstractions` | Shared interfaces and storage abstractions (v2.1.0). Now owns `TransactionHistoryStorage` (+ `InMemory`/`NoOp` implementations) |
+| `capabilities` | Coin selection, transaction balancing, proving, submission (v3.3.0) |
 | `hd` | HD key derivation (`m/44'/2400'/{account}'/{role}/{index}`) |
 | `address-format` | Bech32m address encoding/decoding |
-| `indexer-client` | GraphQL client for chain state sync |
+| `indexer-client` | GraphQL client for chain state sync. Adds `TransactionHistoryDetail` query |
 
-### midnight-zk (Rust, proofs v0.7.0 / circuits v6.0.0)
-The zero-knowledge proof system underlying all privacy features.
+### midnight-zk (Rust, proofs v0.8.0 / circuits v7.0.0 / curves v0.3.0 / zk_stdlib v2.1.0 / aggregation v0.1.2)
+The zero-knowledge proof system underlying all privacy features. **The `zkir` crate has been removed from this workspace** — workspace members are now `["proofs", "curves", "circuits", "aggregation", "zk_stdlib"]`. The ZKIR concept still lives in the ledger repo (`zkir` / `zkir-v3` crates) and is unaffected by this removal.
 
 | Crate | Purpose |
 |-------|---------|
-| `proofs` | PLONK prover/verifier with KZG commitments, LogUp lookups, linearization |
-| `circuits` | Halo2-based gadgets: Poseidon, SHA-256/512, RIPEMD-160, ECC, field ops, in-circuit verifier |
-| `curves` | BLS12-381, Jubjub (embedded), K256 (secp256k1), Curve25519 |
-| `aggregation` | IVC framework for incremental proof chains |
-| `zkir` | Instruction-based circuit IR |
-| `zk_stdlib` | Fixed chip architecture and standard library for circuit developers |
+| `proofs` | PLONK prover/verifier with KZG commitments, LogUp lookups, linearization. **v0.8.0** adds `single-h-commitment`, `fewer-point-sets`, `LagrangeDelta`/`LagrangeDoubleDelta` commit bases, configurable `NB_ARITH_COLS` |
+| `circuits` | Halo2-based gadgets: Poseidon, SHA-256/512, RIPEMD-160, ECC, field ops, in-circuit verifier. **v7.0.0** adds foreign Edwards curve chip (Ed25519 verification), foreign Weierstrass P-256 chip, ICAO 9303 TD3 DG1 passport parser, JWT parser. Foreign ECC gates reorganized into `weierstrass/` and `edwards/` subdirs |
+| `curves` | **v0.3.0** BLS12-381, Jubjub (embedded), K256 (secp256k1), Curve25519, and **P-256 (NIST secp256r1, new)** |
+| `aggregation` | IVC framework + **new multi-circuit aggregator** (`aggregation/src/multi_circuit_aggregator/`) for aggregating proofs across distinct circuits |
+| `zk_stdlib` | **v2.1.0** Fixed chip architecture and standard library for circuit developers. Exposes P-256 chip via `ZkStdLib::p256_curve` / `p256_scalar`. New Cardano signature and Ed25519 in-circuit verification examples |
 
 ---
 
@@ -174,20 +179,23 @@ Under the hood: execute circuit locally -> produce ZK proof -> balance fees with
 
 ```
 +------------------------------------------------------------------+
-|  WALLET LAYER (midnight-wallet v3.0.0)                           |
+|  WALLET LAYER (midnight-wallet facade v4.0.0,                    |
+|                wallet-sdk barrel v1.0.0)                         |
 |  Three-wallet facade: Shielded + Unshielded + Dust               |
 |  Key mgmt, coin selection, balancing, signing, proving, submit   |
+|  Builds tx via ledger builder API (addIntent / addZswapOffer)    |
 +------------------------------------------------------------------+
-|  SDK LAYER (midnight-js v4.0.4)                                  |
+|  SDK LAYER (midnight-js v4.1.0)                                  |
 |  Provider pattern, contract deploy/call, proof orchestration,    |
-|  state queries, per-recipient encryption                         |
+|  state queries, per-recipient encryption, Protocol ACL package   |
 +------------------------------------------------------------------+
-|  LEDGER LAYER (midnight-ledger v8.0.3, compiled to WASM)         |
-|  Transaction types, validation, ZK verification, Merkle tree,    |
-|  UTXO set, cost model, BlockContext                              |
+|  LEDGER LAYER (midnight-ledger v8.0.3 main / v8.1.0 in wallet)   |
+|  Compiled to WASM. Transaction types, validation, ZK verification|
+|  Merkle tree, UTXO set, cost model, BlockContext                 |
 +------------------------------------------------------------------+
-|  ZK LAYER (midnight-zk)                                          |
-|  PLONK proofs, circuit gadgets, BLS12-381 curves, IVC, ZKIR     |
+|  ZK LAYER (midnight-zk: proofs 0.8.0 / circuits 7.0.0)           |
+|  PLONK proofs, circuit gadgets, BLS12-381/Jubjub/K256/Ed25519/   |
+|  P-256 curves, IVC, multi-circuit aggregation, ICAO/JWT parsing  |
 +------------------------------------------------------------------+
 ```
 
@@ -262,12 +270,13 @@ The wallet uses a **three-wallet facade** pattern, each handling a different tok
 ### Proof Stack
 ```
 zk_stdlib (standard library, fixed chip architecture)
-  -> circuits (Halo2 gadgets: hash, ECC, field ops, parsing, verifier)
+  -> circuits (Halo2 gadgets: hash, ECC, field ops, parsing/scanner, verifier)
     -> proofs (PLONK prover/verifier, KZG commitments)
-      -> curves (BLS12-381, Jubjub, K256, Curve25519)
+      -> curves (BLS12-381, Jubjub, K256, Curve25519, P-256)
 
-aggregation (IVC framework) -> circuits + proofs
+aggregation (IVC + multi-circuit aggregator) -> circuits + proofs
 ```
+> Note: The `zkir` crate is no longer a member of the midnight-zk workspace. The ZKIR concept still lives in the ledger repo's `zkir` / `zkir-v3` crates and is unaffected by this removal.
 
 ### What Needs Proofs
 
@@ -285,8 +294,9 @@ aggregation (IVC framework) -> circuits + proofs
 |-------|------|
 | BLS12-381 | Main proof curve, KZG commitments |
 | Jubjub | Embedded curve for Pedersen commitments in-circuit |
-| K256 (secp256k1) | Bitcoin/Ethereum signature verification in circuits |
-| Curve25519 | Edwards curve for additional signature schemes |
+| K256 (secp256k1) | Bitcoin signature verification in circuits |
+| Curve25519 | Edwards curve for additional signature schemes (Ed25519) |
+| **P-256 (NIST secp256r1, new)** | NIST P-256 / Ethereum signature verification in-circuit |
 
 ### Circuit Cost Reference
 
@@ -299,13 +309,17 @@ aggregation (IVC framework) -> circuits + proofs
 | RIPEMD-160 | 13,715 | Bitcoin address compatibility |
 | SHA-512 | 22,686 | Extended hashing |
 
-### Recent Optimizations
+### Recent Optimizations & Features
 - **Prover/verifier linearization**: Reduced proof size, subsumes vanishing argument
 - **LogUp with selectors**: Efficient table membership proofs, restricts participating rows
-- **Configurable arithmetic columns**: Flexible performance/space trade-offs
+- **Configurable arithmetic columns**: `NB_ARITH_COLS` is now configurable instead of a compile-time constant — flexible performance/space trade-offs
 - **`fewer-point-sets` feature**: Reduced verifier MSM (Multi-Scalar Multiplication) length
+- **`single-h-commitment` feature**: Commits the quotient polynomial H as one piece (requires larger KZG params)
+- **`LagrangeDelta` / `LagrangeDoubleDelta` commit bases**: New commit bases for proofs
 - **IVC framework**: Constant-size proofs for chains of computations, step count hidden
-- **zkir-v3 typed inputs**: Native scalar and JubjubPoint types in intermediate representation
+- **Multi-circuit aggregation**: Aggregator that proves chains involving multiple distinct circuits — beyond the single-circuit IVC
+- **Foreign Edwards curve chip**: ~1,600-line `circuits/src/ecc/foreign/edwards_chip.rs` enabling Ed25519-class signature verification in-circuit
+- **ICAO 9303 TD3 DG1 passport scanner**: Identity-document parser (`circuits/src/parsing/scanner/static_specs/icao9303_td3_dg1.rs`); JWT parser companion
 
 ---
 
@@ -313,20 +327,28 @@ aggregation (IVC framework) -> circuits + proofs
 
 | Component | Version | Notes |
 |-----------|---------|-------|
-| midnight-ledger | 8.0.3 | Rust core, 24 crates |
-| ledger-v8 (WASM) | 8.0.3 | JS-accessible ledger types |
-| onchain-runtime-v3 (WASM) | 3.0.0 | Contract execution runtime |
-| midnight-js | 4.0.4 | TypeScript SDK (v4.0.3 unpublished, succeeds v4.0.2) |
-| midnight-wallet facade | 3.0.0 | Wallet SDK |
-| midnight-zk proofs | 0.7.0 | PLONK prover/verifier |
-| midnight-zk circuits | 6.0.0 | Halo2 circuit gadgets |
-| midnight-zk curves | 0.2.0 | BLS12-381, Jubjub, K256, Curve25519 |
-| midnight-zk aggregation | 0.1.2 | IVC framework |
-| midnight-zk stdlib | 1.0.0 | Standard library |
-| storage-core | 1.1.0 | Low-level Merkle storage |
-| storage | 2.0.1 | High-level storage structures |
-| compact-runtime | 0.15.0 | Compact language runtime |
-| compact-js | 2.5.0 | Compact compiler integration |
+| midnight-ledger | 8.0.3 (main) / 8.1.0 (released) | Rust core, 24 crates. v9.0.1.0-alpha.1 on `ledger-9` branch |
+| ledger-v8 (WASM) | 8.0.3 in JS SDK / 8.1.0 in wallet | Version skew: midnight-js v4.1.0 still pins 8.0.3; midnight-wallet facade 4.0.0 requires ^8.1.0 |
+| onchain-runtime-v3 (WASM) | 3.0.0 main / 3.1.0 released | 3.1.0 adds `findPathForLeaf` range / by-hash scanning |
+| midnight-js | 4.1.0 | TypeScript SDK (v4.0.3 unpublished; v4.0.4 → v4.1.0 added Protocol ACL, PBKDF2, noble fallback) |
+| midnight-js-protocol | 4.1.0 | NEW barrel for protocol/ledger/compact-runtime types |
+| midnight-wallet facade | 4.0.0 | Wallet SDK (bumped from 3.0.0) |
+| wallet-sdk (barrel) | 1.0.0 | NEW unified barrel exporting all wallet packages |
+| wallet-sdk-dust-wallet | 4.0.0 | Polymorphic `CoinSelection`, zero-value coin fix |
+| wallet-sdk-abstractions | 2.1.0 | Now owns `TransactionHistoryStorage` |
+| wallet-sdk-capabilities | 3.3.0 | Coin selection / balancing / proving |
+| wallet-sdk-shielded / unshielded-wallet | 3.0.0 | Internal refactors; tx history storage moved out of unshielded-wallet |
+| wallet-sdk-hd / address-format / indexer-client | 3.0.2 / 3.1.1 / 1.2.1 | Patch bumps; indexer-client adds `TransactionHistoryDetail` |
+| midnight-zk proofs | 0.8.0 | PLONK prover/verifier (was 0.7.0) |
+| midnight-zk circuits | 7.0.0 | Halo2 gadgets + foreign Edwards/P-256 + ICAO/JWT (was 6.0.0) |
+| midnight-zk curves | 0.3.0 | Now includes NIST P-256 (was 0.2.0) |
+| midnight-zk aggregation | 0.1.2 | IVC + new multi-circuit aggregator |
+| midnight-zk stdlib | 2.1.0 | Standard library (was 1.0.0); exposes P-256 chip |
+| midnight-zk zkir | — | **Removed from workspace** (still in midnight-ledger) |
+| storage-core | 1.1.0 | Adds layout v2 (no refcounting, GC disabled) |
+| storage | 2.0.1 | BTreeMap fix for determinism in `rcmap` |
+| compact-runtime | 0.16.0 | Compact language runtime (was 0.15.0) |
+| compact-js | 2.5.1 | Compact compiler integration (was 2.5.0); compactc 0.31.0 |
 
 ---
 

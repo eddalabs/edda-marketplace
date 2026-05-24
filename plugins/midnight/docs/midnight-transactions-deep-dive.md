@@ -1,6 +1,7 @@
 # Midnight Transactions: Complete Deep Dive
 
 > Consolidated research across `midnight-ledger` (Rust core), `midnight-js` (TypeScript SDK), `midnight-wallet` (Wallet SDK), and `midnight-zk` (ZK proof system).
+> Updated for: ledger v8.0.3 (main; v8.1.0 released; v9.0.1.0-alpha.1 on ledger-9 branch), midnight-js v4.1.0, midnight-wallet facade v4.0.0 / wallet-sdk barrel v1.0.0, midnight-zk (proofs 0.8.0 / circuits 7.0.0 / curves 0.3.0 / zk_stdlib 2.1.0 / aggregation 0.1.2).
 
 ---
 
@@ -74,34 +75,43 @@ Midnight's transaction system spans four layers:
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                    WALLET LAYER (midnight-wallet v3.0.0)         │
+│           WALLET LAYER (midnight-wallet facade v4.0.0,           │
+│                        wallet-sdk barrel v1.0.0)                 │
 │  WalletFacade orchestrates:                                     │
 │    ShieldedWallet ─── UnshieldedWallet ─── DustWallet           │
 │  Handles: key management, coin selection, balancing,            │
 │           signing, proving (HTTP or WASM), submission           │
-│  New: ProvingService (server/WASM/simulator), estimateFee()     │
+│  New: ProvingService (server/WASM/simulator), estimateFee(),    │
+│       builder API (Transaction.addIntent / addZswapOffer),      │
+│       TransactionHistoryStorage moved to `abstractions`         │
 ├─────────────────────────────────────────────────────────────────┤
-│                    SDK LAYER (midnight-js v4.0.4)                │
+│                    SDK LAYER (midnight-js v4.1.0)                │
 │  Provider pattern:                                              │
 │    ProofProvider ─ WalletProvider ─ MidnightProvider            │
 │    PublicDataProvider ─ PrivateStateProvider ─ ZKConfigProvider  │
-│  New: DAppConnectorProofProvider, createProofProvider() factory  │
+│  New: DAppConnectorProofProvider, createProofProvider() factory, │
+│       Protocol ACL package, PBKDF2 password verifier,           │
+│       segment-aware ZSwap helpers (PR #876)                      │
 │  Handles: contract deployment/calling, proof orchestration,     │
 │           transaction pipeline, state queries                   │
 ├─────────────────────────────────────────────────────────────────┤
-│                    LEDGER LAYER (midnight-ledger v8.0.3)         │
+│           LEDGER LAYER (midnight-ledger v8.0.3 main /            │
+│                         v8.1.0 in wallet)                        │
 │  Rust crates:                                                   │
 │    ledger ─ zswap ─ coin-structure ─ transient-crypto           │
 │    onchain-runtime ─ onchain-vm ─ storage ─ storage-core        │
-│    base-crypto ─ zkir-v3                                        │
+│    base-crypto ─ zkir ─ zkir-v3                                 │
 │  Handles: validation, state transitions, ZK verification,       │
 │           Merkle tree, nullifier set, UTXO set                  │
+│  Note: v9.0.1.0-alpha.1 exists on ledger-9 branch (not stable)  │
 ├─────────────────────────────────────────────────────────────────┤
-│                    ZK LAYER (midnight-zk)                        │
+│           ZK LAYER (midnight-zk: proofs 0.8.0 / circuits 7.0.0)  │
 │  Rust crates:                                                   │
-│    proofs ─ circuits ─ curves ─ zk_stdlib ─ zkir ─ aggregation  │
+│    proofs ─ circuits ─ curves ─ zk_stdlib ─ aggregation         │
+│    (zkir crate REMOVED from this workspace; lives in ledger)    │
 │  Handles: proof generation/verification, circuit compilation,   │
-│           IVC, LogUp lookups, curve operations                  │
+│           IVC + multi-circuit aggregation, LogUp lookups,       │
+│           BLS12-381/Jubjub/K256/Ed25519/P-256 curve operations  │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -116,10 +126,11 @@ ledger → zswap → onchain-runtime → onchain-vm → onchain-state → coin-s
 ```
 zk_stdlib → circuits → proofs → curves
              ↑
-         aggregation (IVC)
+         aggregation (IVC + multi-circuit aggregator)
 ```
+> The `zkir` crate is no longer a midnight-zk workspace member. ZKIR still ships from the ledger repo (`zkir` 2.1.0 / `zkir-v3` 3.0.0-rc.1).
 
-**The WASM bridge:** The Rust ledger is compiled to WASM as `@midnight-ntwrk/ledger-v8` (upgraded from v7) and used directly by both the JS SDK and wallet. The onchain runtime is now `@midnight-ntwrk/onchain-runtime-v3` (upgraded from v2). Types like `Transaction`, `ZswapLocalState`, `ContractDeploy`, `Intent`, `ZswapOffer`, etc. are the **same Rust structs** accessed from TypeScript via WASM bindings.
+**The WASM bridge:** The Rust ledger is compiled to WASM as `@midnight-ntwrk/ledger-v8` (upgraded from v7) and used directly by both the JS SDK and wallet. The onchain runtime is now `@midnight-ntwrk/onchain-runtime-v3` (upgraded from v2). Types like `Transaction`, `ZswapLocalState`, `ContractDeploy`, `Intent`, `ZswapOffer`, etc. are the **same Rust structs** accessed from TypeScript via WASM bindings. **Version skew note:** `midnight-js` v4.1.0 still depends on `ledger-v8 8.0.3`, while `midnight-wallet` facade 4.0.0 now requires `ledger-v8 ^8.1.0`. Mixed workspaces resolve to 8.1.0 via the wallet's range; pin globally to avoid surprises.
 
 ---
 
@@ -536,7 +547,7 @@ The ledger storage was recently refactored into two crates:
 
 ## 7. Transaction Creation — Mid Level (JS SDK)
 
-The JS SDK (`midnight-js` v4.0.4) provides a **provider-based** abstraction over the ledger primitives.
+The JS SDK (`midnight-js` v4.1.0) provides a **provider-based** abstraction over the ledger primitives.
 
 ### 7.1 The Provider Pattern
 
@@ -622,7 +633,7 @@ Every transaction has guaranteed and fallible phases:
 
 ## 8. Transaction Creation — High Level (Wallet Facade)
 
-The wallet facade (`midnight-wallet/packages/facade/`) v3.0.0 is the highest abstraction.
+The wallet facade (`midnight-wallet/packages/facade/`) v4.0.0 is the highest abstraction. (As of v4.0.0 the facade requires `@midnight-ntwrk/ledger-v8 ^8.1.0`; internal balancing now uses `Transaction.addIntent` / `Transaction.addZswapOffer` instead of post-construction mutation.)
 
 ### 8.1 Simple Transfer
 
@@ -790,6 +801,8 @@ fee = estimateFee(secretKey, transactions, ttl?, currentTime?)
 ```
 
 **Coin selection change (v3.0.0):** `CoinSelection` now returns a single coin (smallest available) or undefined, instead of an array.
+
+**Dust coin selection refinements (dust-wallet v4.0.0):** `CoinSelection<TInput>` simplified to polymorphic `CoinSelection` (no type parameter). Local `chooseCoin` now skips zero-value coins. `computeBalancingRecipe` identifies coins by `token.nonce` rather than `value` to prevent cohort-collapse when dust UTXOs share `generatedNow`.
 
 ### 9.5 How All Three Cooperate
 
@@ -993,18 +1006,20 @@ The homomorphic property of Pedersen commitments allows the ledger to verify bal
 ### 12.1 Architecture
 
 ```
-zk_stdlib (standard library for circuit developers)
+zk_stdlib (standard library for circuit developers)             [v2.1.0]
     ↓ uses
-circuits (gadgets: hash, ECC, field, parsing, verifier)
+circuits (gadgets: hash, ECC, field, parsing/scanner, verifier) [v7.0.0]
     ↓ uses
-proofs (PLONK prover/verifier, KZG commitments)
+proofs (PLONK prover/verifier, KZG commitments)                 [v0.8.0]
     ↓ uses
-curves (BLS12-381, k256, Curve25519, Jubjub, BN256)
+curves (BLS12-381, K256, Curve25519, Jubjub, P-256, BN256)      [v0.3.0]
 
-aggregation (IVC framework)
+aggregation (IVC framework + multi-circuit aggregator)          [v0.1.2]
     ↓ uses
 circuits + proofs
 ```
+
+The `zkir` crate is no longer a midnight-zk workspace member (workspace = `["proofs", "curves", "circuits", "aggregation", "zk_stdlib"]`). ZKIR continues to ship from the midnight-ledger repo (`zkir` 2.1.0 stable / `zkir-v3` 3.0.0-rc.1 unpublished).
 
 ### 12.2 LogUp Lookup Arguments (replacing old lookup)
 
@@ -1031,35 +1046,89 @@ This subsumes the old vanishing argument — instead of separately checking quot
 
 ### 12.4 IVC (Incrementally Verifiable Computation)
 
-The `aggregation` crate (renamed from `aggregator`) now provides IVC:
+The `aggregation` crate (renamed from `aggregator`) provides IVC:
 
 - **Proof size and verification time are constant** regardless of number of steps
 - Prover folds each new step into existing proof incrementally
 - Number of steps N is not revealed by the proof
 - Framework: `IvcTransition` (step function) + `IvcIO` (state assignment) traits
+- New `IvcError::InvalidWitness` variant; `Ivc` convenience trait; module rebased onto standalone `zk_stdlib`
 
-### 12.5 New Curves
+### 12.5 Multi-Circuit Aggregation (new in aggregation)
+
+Beyond single-circuit IVC, the `aggregation/src/multi_circuit_aggregator/` module aggregates proofs across **distinct** circuits in one combined verifier:
+
+- `aggregator.rs` — top-level aggregator entry point
+- `circuit.rs` — the aggregator circuit itself
+- `claims.rs` — per-input-circuit claim representation
+- `utils.rs` — shared utilities
+- Example: `aggregation/examples/multi_circuit_aggregation.rs`
+
+Use case: produce a single succinct proof that vouches for the correct execution of several heterogeneous circuits, instead of attaching one proof per circuit. Companion examples for aggregatable Poseidon and SHA preimages live under `aggregation/examples/circuits/aggregatable/`.
+
+### 12.6 Curves
 
 | Curve | Module | Purpose |
 |-------|--------|---------|
 | **BLS12-381** | `bls12_381` | Main proof curve |
-| **K256** | `k256` (replaced secp256k1) | Bitcoin/Ethereum signature verification |
-| **Curve25519** | `curve25519` | Edwards curve for signature schemes |
+| **K256** | `k256` | Bitcoin signature verification |
+| **Curve25519** | `curve25519` | Edwards curve, Ed25519 signature verification |
 | **Jubjub** | `jubjub` | Embedded curve for Pedersen commitments |
+| **P-256 (NIST secp256r1, new in v0.3.0)** | `p256` | NIST P-256 / Ethereum signature verification in-circuit |
 | **BN256** | `bn256` (dev only) | Development/testing |
 
-### 12.6 New Hash Circuits
+### 12.7 Foreign Curve Chips (new in circuits v7.0.0)
+
+Foreign-field arithmetic now supports both Weierstrass and twisted-Edwards-class curves natively in-circuit. The `circuits/src/ecc/foreign/` tree was reorganized:
+
+```
+circuits/src/ecc/foreign/
+├── common.rs                  (shared helpers, new)
+├── weierstrass_chip.rs        (renamed from ecc_chip.rs)
+├── edwards_chip.rs            (NEW — ~1,600 lines)
+└── gates/
+    ├── weierstrass/           (lambda_squared, on_curve, slope, tangent)
+    └── edwards/               (addition.rs — custom Edwards point addition gate)
+```
+
+- **Foreign Weierstrass P-256 chip** (PR #291) enables operations on NIST P-256 inside BLS12-381 circuits — the basis for ECDSA-over-P-256 verification used in Ethereum sigs
+- **Foreign Edwards chip** (PR #241, #242) enables twisted-Edwards operations (Ed25519, Edwards-class signatures). Example: `zk_stdlib/examples/cardano_signature.rs` and an Ed25519 in-circuit verification example (PR #310)
+- New `assign_without_subgroup_check` method on `EccInstructions`
+
+### 12.8 Scanner Chip & Identity Parsing (new in circuits v7.0.0)
+
+A parsing/scanner subsystem in `circuits/src/parsing/scanner/` now supports variable-length and substring matching with static automaton specs:
+
+```
+circuits/src/parsing/scanner/
+├── automaton.rs            (DFA core)
+├── automaton_chip.rs       (in-circuit DFA execution)
+├── substring.rs            (NEW — fixed-length substring match)
+├── substring_varlen.rs     (NEW — variable-length substring match)
+├── varlen.rs               (NEW — variable-length scanner)
+└── static_specs/
+    ├── icao9303_td3_dg1.rs    (NEW — ICAO 9303 TD3 DG1 passport spec)
+    ├── jwt.rs                  (NEW — JWT spec)
+    ├── automaton_cache/        (precomputed Icao9309Td3Dg1, Jwt caches)
+    └── examples/
+        ├── icao9303_td3_dg1/   (valid & invalid credentials, gen.rs)
+        └── jwt/                (full.txt, minimal.txt)
+```
+
+Enables identity-document parsing (ICAO-9303-compliant passport MRZ chips) and JWT decoding **inside** a zero-knowledge circuit — selectively disclosing or proving facts about credentials without revealing the underlying document.
+
+### 12.9 Hash Circuits
 
 | Hash | Rows | Lookups | Purpose |
 |------|------|---------|---------|
 | Poseidon | 702 | 1 | ZK-friendly, Dust, Merkle trees |
 | SHA-256 | 9,314 | 3 | Persistent data, commitments |
 | SHA-512 | 22,686 | - | Extended hash operations |
-| RIPEMD-160 | 13,715 | 4 | **NEW** Bitcoin address compatibility |
+| RIPEMD-160 | 13,715 | 4 | Bitcoin address compatibility |
 
-### 12.7 CircuitField Trait
+### 12.10 CircuitField Trait
 
-New trait extending `PrimeField` with integer conversion for generic circuit operations:
+Trait extending `PrimeField` with integer conversion for generic circuit operations:
 
 ```rust
 pub trait CircuitField: PrimeField {
@@ -1070,31 +1139,36 @@ pub trait CircuitField: PrimeField {
 }
 ```
 
-Implemented for k256, Curve25519, and BN256 fields.
+Implemented for k256, Curve25519, P-256, and BN256 fields.
 
-### 12.8 Optimization Features
+### 12.11 Optimization Features
 
 | Feature | Purpose | Trade-off |
 |---------|---------|-----------|
-| `single-h-commitment` | Commit to quotient polynomial H as one piece | Requires larger KZG params |
-| `fewer-point-sets` | Reduce verifier MSM length | May slightly increase proof size |
+| `single-h-commitment` (proofs 0.8.0, PR #276) | Commit to quotient polynomial H as one piece | Requires larger KZG params |
+| `fewer-point-sets` (proofs 0.8.0, PR #281) | Reduce verifier MSM length | May slightly increase proof size |
+| `LagrangeDelta` / `LagrangeDoubleDelta` (PR #379) | New commit bases | Specialized commit forms |
+| Linearization commitment split (PR #313) | Split into non-constant and constant parts; removes generator from MSM | Smaller verifier MSM |
+| Configurable `NB_ARITH_COLS` (PR #287) | Was a compile-time constant, now runtime-configurable | More columns = faster proving, more memory |
 | `truncated-challenges` | More efficient recursion | Standard optimization |
-| Configurable arith columns | Flexible performance/space trade-offs | More columns = faster proving, more memory |
 | Prover/verifier linearization | Reduced proof size, subsumes vanishing checks | N/A (strict improvement) |
 | LogUp with selectors | Restricts which rows participate in lookups | Better constraint efficiency |
 
-### 12.9 zkir-v3 Typed Inputs
+### 12.12 ZKIR (note)
 
-The new `zkir-v3` crate adds typed intermediate representation:
+The `zkir` crate has been **removed** from the midnight-zk workspace. The Zero-Knowledge Intermediate Representation continues to ship from the midnight-ledger repo:
 
-```rust
-pub enum IrType {
-    Native,       // BLS12-381 scalar field element
-    JubjubPoint,  // Jubjub elliptic curve point
-}
-```
+- `zkir` 2.1.0 (stable in workspace)
+- `zkir-v3` 3.0.0-rc.1 (RC, `publish = false`) — adds typed inputs:
+  ```rust
+  pub enum IrType {
+      Native,       // BLS12-381 scalar field element
+      JubjubPoint,  // Jubjub elliptic curve point
+  }
+  ```
+  with new instruction set: `add`, `assign`, `decode`, `encode`.
 
-New instruction set: `add`, `assign`, `decode`, `encode` — enabling typed operations in the IR.
+For ZKIR documentation, see the midnight-ledger repo at `/home/erick/midnight/midnight-ledger/zkir-v3/` and the `CHANGELOG_zkir.md` there.
 
 ---
 
@@ -1230,4 +1304,4 @@ From `midnight-ledger/ledger/src/structure.rs`, `Transaction.merge()` performs f
 
 ---
 
-*Generated by cross-repo research. Sources: midnight-ledger (Rust v8.0.3), midnight-js (TypeScript v4.0.4), midnight-wallet (Wallet SDK v3.0.0), midnight-zk (ZK proof system).*
+*Generated by cross-repo research. Sources: midnight-ledger (Rust v8.0.3 main / v8.1.0 released / v9.0.1.0-alpha.1 on ledger-9), midnight-js (TypeScript v4.1.0), midnight-wallet (Wallet SDK facade v4.0.0 / wallet-sdk barrel v1.0.0), midnight-zk (proofs 0.8.0 / circuits 7.0.0 / curves 0.3.0 / zk_stdlib 2.1.0 / aggregation 0.1.2).*

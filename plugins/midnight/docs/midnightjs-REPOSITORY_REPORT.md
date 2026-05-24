@@ -6,10 +6,10 @@
 |-------|-------|
 | **Name** | `@midnight-ntwrk/midnight-js` |
 | **Description** | Midnight application development framework |
-| **Version** | 4.0.4 |
+| **Version** | 4.1.0 |
 | **License** | Apache-2.0 |
 | **Node.js** | >= 22 |
-| **Package Manager** | Yarn 4.12.0 |
+| **Package Manager** | Yarn 4.14.1 |
 | **Build System** | Turbo v2.8.21 |
 | **Test Framework** | Vitest 4.1.2 |
 | **Language** | TypeScript 6.0.2 |
@@ -22,23 +22,24 @@ Midnight.js is analogous to Web3.js (Ethereum) or polkadot.js (Polkadot) -- it i
 
 ## 2. Monorepo Structure
 
-### Core Packages (`/packages/` -- 13 packages)
+### Core Packages (`/packages/` -- 14 packages)
 
 | Package | NPM Name | Purpose |
 |---------|----------|---------|
-| **midnight-js** | `@midnight-ntwrk/midnight-js` | **NEW** Barrel package re-exporting contracts, networkId, types, utils under one import |
+| **midnight-js** | `@midnight-ntwrk/midnight-js` | Barrel package re-exporting contracts, networkId, types, utils under one import |
 | **types** | `@midnight-ntwrk/midnight-js-types` | Shared data types, interfaces, and provider contracts |
 | **contracts** | `@midnight-ntwrk/midnight-js-contracts` | Smart contract interaction: deploy, call, state, maintenance |
-| **compact** | `@midnight-ntwrk/midnight-js-compact` | Compact compiler fetcher/runner CLI (`fetch-compactc`, `run-compactc`) |
+| **protocol** | `@midnight-ntwrk/midnight-js-protocol` | **NEW in v4.1.0** Barrel re-exporting protocol / ledger / compact-runtime types (subpaths: `/ledger`, `/compact-runtime`). Introduced via Protocol ACL work (PR #832) |
+| **compact** | `@midnight-ntwrk/midnight-js-compact` | Compact compiler fetcher/runner CLI (`fetch-compactc`, `run-compactc`); compactc 0.31.0 |
 | **utils** | `@midnight-ntwrk/midnight-js-utils` | Hex encoding, assertions, date helpers |
 | **network-id** | `@midnight-ntwrk/midnight-js-network-id` | Network identifier management for runtime config |
 | **logger-provider** | `@midnight-ntwrk/midnight-js-logger-provider` | Pino-based structured logging |
-| **indexer-public-data-provider** | `@midnight-ntwrk/midnight-js-indexer-public-data-provider` | GraphQL + WebSocket indexer client (Apollo) |
+| **indexer-public-data-provider** | `@midnight-ntwrk/midnight-js-indexer-public-data-provider` | GraphQL + WebSocket indexer client (Apollo 4.1.6, up from 3.14.0) |
 | **http-client-proof-provider** | `@midnight-ntwrk/midnight-js-http-client-proof-provider` | HTTP proof server client with retry logic |
-| **dapp-connector-proof-provider** | `@midnight-ntwrk/midnight-js-dapp-connector-proof-provider` | **NEW** Wallet-delegated proving via DApp Connector API |
-| **fetch-zk-config-provider** | `@midnight-ntwrk/midnight-js-fetch-zk-config-provider` | HTTP-based ZK artifact retrieval (browser + Node) |
-| **node-zk-config-provider** | `@midnight-ntwrk/midnight-js-node-zk-config-provider` | Filesystem-based ZK artifact loading (Node.js only) |
-| **level-private-state-provider** | `@midnight-ntwrk/midnight-js-level-private-state-provider` | Encrypted private state storage (LevelDB + AES-256-GCM) |
+| **dapp-connector-proof-provider** | `@midnight-ntwrk/midnight-js-dapp-connector-proof-provider` | Wallet-delegated proving via DApp Connector API |
+| **fetch-zk-config-provider** | `@midnight-ntwrk/midnight-js-fetch-zk-config-provider` | HTTP-based ZK artifact retrieval (browser + Node); path-traversal hardened (v4.1.0) |
+| **node-zk-config-provider** | `@midnight-ntwrk/midnight-js-node-zk-config-provider` | Filesystem-based ZK artifact loading (Node.js only); path-traversal hardened (v4.1.0) |
+| **level-private-state-provider** | `@midnight-ntwrk/midnight-js-level-private-state-provider` | Encrypted private state storage (LevelDB + AES-256-GCM). **v4.1.0 swaps SHA-256 password verifier for PBKDF2** (breaking for pre-existing stores) |
 
 ### Testing Packages (`/testkit-js/` -- 2 packages)
 
@@ -114,11 +115,11 @@ Each provider has a well-defined interface (in `types`) and one or more concrete
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| `@midnight-ntwrk/ledger-v8` | 8.0.3 | Core ledger types, transaction structs, validation (upgraded from v7) |
+| `@midnight-ntwrk/ledger-v8` | 8.0.3 | Core ledger types, transaction structs, validation. **Note:** midnight-js v4.1.0 still pins 8.0.3 — the midnight-wallet 4.0.0 ecosystem has moved to 8.1.0 |
 | `@midnight-ntwrk/onchain-runtime-v3` | 3.0.0 | Contract runtime (upgraded from v2) |
-| `@midnight-ntwrk/compact-js` | 2.5.0 | Compact language compiler integration |
-| `@midnight-ntwrk/compact-runtime` | 0.15.0 | Compact runtime execution |
-| `@midnight-ntwrk/wallet-sdk-facade` | 3.0.0 | Wallet facade for balancing/signing |
+| `@midnight-ntwrk/compact-js` | 2.5.1 | Compact language compiler integration |
+| `@midnight-ntwrk/compact-runtime` | 0.16.0 | Compact runtime execution |
+| `@midnight-ntwrk/wallet-sdk` | 1.0.0 | **NEW** Wallet SDK barrel (replaces direct facade dependency) |
 
 ---
 
@@ -229,7 +230,7 @@ Midnight uses the **Zswap** protocol for token management with both private and 
 | `serializeCoinInfo()` / `deserializeCoinInfo()` | Coin serialization |
 | `encryptionPublicKeyForZswapState()` | Get encryption key |
 
-**Note:** `DEFAULT_SEGMENT_NUMBER = 0` remains hardcoded in `zswap-utils.ts:44`. All ZSwap items use segment 0 generators regardless of which fallible segment they're associated with. The comment notes this will change when Ledger provides segment utilities.
+**Note (v4.1.0 update, PR #876):** `zswap-utils.ts` is now **segment-aware**. New helpers — `segmentForCommitment`, `segmentForNullifier`, `segmentForMatch` — derive the correct segment for each ZSwap item from the partitioned transcript. Items without transcript context still fall back to the guaranteed segment (0) for backwards compatibility, and contract-owned outputs probe with segment 0 first (commitments are segment-independent). The long-standing "all ZSwap items pinned to segment 0" hardcode is partially fixed.
 
 ### Wallet Operations
 
@@ -370,10 +371,13 @@ Midnight uses the **Zswap** protocol for token management with both private and 
 | Property | Value |
 |----------|-------|
 | Algorithm | AES-256-GCM |
+| Password Verifier | **PBKDF2 (as of v4.1.0)** — replaces SHA-256 (PR #883); breaking for stores created on v4.0.x |
 | Storage Backend | LevelDB |
 | Default Password | Wallet's encryption public key |
 | Min Password Length | 16 characters |
 | Custom Password | Supported via `PrivateStoragePasswordProvider` |
+| Browser compat | Constant-time XOR fallback for `crypto.timingSafeEqual` (added v4.0.4) |
+| `decryptValue` | Fails closed on unrecognized data as of v4.1.0 (PR #885) — previously could silently return undefined |
 
 ### Private State Provider API
 
@@ -709,8 +713,11 @@ export GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 | `packages/contracts/src/transaction.ts` | Scoped transaction context |
 | `packages/contracts/src/internal/transaction.ts` | Scoped tx internals + identity validation |
 | `packages/contracts/src/tx-interfaces.ts` | Circuit/maintenance interfaces |
-| `packages/contracts/src/utils/zswap-utils.ts` | Token/coin operations |
+| `packages/contracts/src/utils/zswap-utils.ts` | Token/coin operations (segment-aware as of v4.1.0) |
 | `packages/contracts/src/utils/ledger-utils.ts` | Ledger utilities |
+| `packages/protocol/src/index.ts` | **NEW (v4.1.0)** Protocol barrel main entry |
+| `packages/protocol/src/ledger.ts` | **NEW (v4.1.0)** Protocol → ledger type re-exports |
+| `packages/protocol/src/compact-runtime.ts` | **NEW (v4.1.0)** Protocol → compact-runtime type re-exports |
 
 ### Type Definitions
 
@@ -763,13 +770,49 @@ export GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 3. **Manage shielded (private) and unshielded (public) tokens** via the Zswap protocol
 4. **Query blockchain state** (contract state, token balances) via GraphQL
 5. **Stream real-time updates** via WebSocket subscriptions (blocks, contract events, balances)
-6. **Store encrypted private state** locally with AES-256-GCM
+6. **Store encrypted private state** locally with AES-256-GCM (PBKDF2 password verifier as of v4.1.0)
 7. **Generate and verify zero-knowledge proofs** via HTTP proof server or DApp Connector wallet
 8. **Maintain deployed contracts** (insert/remove verifier keys, replace authority)
 9. **Batch multiple operations** in scoped transactions with identity validation
 10. **Find and reconnect** to previously deployed contracts
 11. **Compile Compact contracts** via the CLI tool
 12. **Run comprehensive tests** (unit, integration, E2E) with Docker-based local environments
-13. **Build cross-platform dApps** -- the SDK works in both browser and Node.js environments (with `timingSafeEqual` fallback)
+13. **Build cross-platform dApps** -- the SDK works in both browser and Node.js environments (with `timingSafeEqual` fallback and noble crypto backend fallback)
 14. **Import from a single barrel package** for simplified project setup
 15. **Handle per-recipient encryption** for shielded outputs (burn addresses, third-party recipients)
+16. **Consume protocol / ledger / compact-runtime types** via the new `@midnight-ntwrk/midnight-js-protocol` barrel (v4.1.0)
+
+---
+
+## 21. v4.0.4 → v4.1.0 Changes
+
+### New Package
+- **`@midnight-ntwrk/midnight-js-protocol`** — Protocol type re-exports for midnight-js framework (Protocol ACL work, PR #832). Subpath exports for `/ledger` and `/compact-runtime`.
+
+### Features
+- **Crypto backend abstraction with noble fallback** (PR #827) — allows non-Web-Crypto environments
+- **Web Crypto migration** (PR #798) — primary crypto routes through Web Crypto
+- **testkit-js**: `DAppConnectorWalletAdapter` and `DAppConnectorInitialAPI` added (PR #855) for adapter-based DApp Connector tests
+- **Segment-aware ZSwap helpers** in `contracts/src/utils/zswap-utils.ts` (PR #876) — `segmentForCommitment`, `segmentForNullifier`, `segmentForMatch` derive the correct segment from the partitioned transcript
+
+### Security Fixes
+- **Path-traversal blocking** in `FetchZkConfigProvider`, `NodeZkConfigProvider`, and `VersionManager` (PR #875)
+- **PBKDF2 password verifier** replacing SHA-256 in `level-private-state-provider` (PR #883) — **breaking** for stores created on prior versions
+- **HTML response rejection** in `FetchZkConfigProvider` (PR #785) — prevents misinterpreting error pages as ZK artifacts
+- **`decryptValue` fails closed** on unrecognized data (PR #885)
+
+### API / Logic Fixes
+- `assertDefined` / `assertUndefined` now correctly handle falsy values (`0`, `''`, `false`) — uses strict `=== undefined` (PR #900)
+- Removed `fs` / `path` imports from `contracts/src/submit-tx.ts` (PR #869) — improves browser bundling
+
+### Dependency Bumps
+- `@midnight-ntwrk/compact-runtime`: 0.15.0 → **0.16.0**
+- `@midnight-ntwrk/compact-js`: 2.5.0 → **2.5.1**
+- `compactc`: → **0.31.0**
+- `@apollo/client`: 3.14.0 → **4.1.6**
+- `yarn`: 4.12.0 → **4.14.1**
+- `@midnight-ntwrk/wallet-sdk`: → **1.0.0** (new barrel; replaces direct `wallet-sdk-facade` dependency)
+- `@midnight-ntwrk/ledger-v8`: still **8.0.3** (not yet bumped to 8.1.0 — note skew with wallet 4.0.0)
+
+### Unpublished Versions
+- `v4.0.3` was never published (release pipeline). v4.0.4 succeeded v4.0.2 directly; v4.1.0 follows v4.0.4.

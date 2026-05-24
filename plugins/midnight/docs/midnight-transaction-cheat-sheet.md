@@ -2,7 +2,7 @@
 
 > Quick-reference companion to `midnight-transactions-deep-dive.md`.
 > Covers full transaction anatomy, lifecycle, WASM API, multi-party patterns, and key gotchas.
-> Updated for: ledger v8.0.3, midnight-js v4.0.4, midnight-wallet v3.0.0, midnight-zk (latest)
+> Updated for: ledger v8.0.3 (main; v8.1.0 released; v9.0.1.0-alpha.1 on ledger-9), midnight-js v4.1.0, midnight-wallet facade v4.0.0 / wallet-sdk barrel v1.0.0, midnight-zk (proofs 0.8.0 / circuits 7.0.0 / curves 0.3.0 / zk_stdlib 2.1.0)
 
 ---
 
@@ -396,6 +396,10 @@ Transaction.fromParts(networkId, guaranteedOffer?, fallibleOffer?, intent?)
 // Create transaction (random segment 2..65535)
 Transaction.fromPartsRandomized(networkId, guaranteedOffer?, fallibleOffer?, intent?)
 
+// Builder API (ledger 8.1.0 — used by wallet 4.0.0 instead of post-construction mutation)
+tx.addIntent(segmentId, intent)
+tx.addZswapOffer(offer, segmentId?)    // fallible-segment placement
+
 // Add contract calls directly
 tx.addCalls(segment, calls[], params, ttl, zswapInputs?, zswapOutputs?, zswapTransient?)
 ```
@@ -499,7 +503,7 @@ strictness.verifySignatures = true
 
 ## 14. JS SDK vs Wallet Scope
 
-| Concern | midnight-js (SDK v4.0.4) | midnight-wallet (v3.0.0) |
+| Concern | midnight-js (SDK v4.1.0) | midnight-wallet (facade v4.0.0) |
 |---------|------------------|-----------------|
 | Primary purpose | Contract interactions | Value transfers & multi-party |
 | Who uses it | DApp developers | Wallet infrastructure |
@@ -521,29 +525,37 @@ strictness.verifySignatures = true
 
 ### Proof System Stack
 
-| Layer | Crate | What It Does |
-|-------|-------|-------------|
-| Standard Library | `zk_stdlib` | Fixed circuit config, chip instantiation, `Relation` trait |
-| Circuits | `circuits` | Gadgets: hash (Poseidon, SHA-256, SHA-512, RIPEMD-160), ECC, field ops, parsing, in-circuit verifier |
-| Proofs | `proofs` | PLONK prover/verifier, KZG commitments, LogUp lookups, linearization |
-| Curves | `curves` | BLS12-381, k256, Curve25519, Jubjub, BN256 |
-| Aggregation | `aggregation` | IVC framework for incremental proving |
-| ZKIR | `zkir`, `zkir-v3` | Zero-Knowledge Intermediate Representation (now with typed inputs) |
+| Layer | Crate | Version | What It Does |
+|-------|-------|---------|--------------|
+| Standard Library | `zk_stdlib` | 2.1.0 | Fixed circuit config, chip instantiation, `Relation` trait. Exposes P-256 chip |
+| Circuits | `circuits` | 7.0.0 | Gadgets: hash (Poseidon, SHA-256, SHA-512, RIPEMD-160), ECC (incl. foreign Edwards + P-256), field ops, parsing/scanner (ICAO 9303, JWT), in-circuit verifier |
+| Proofs | `proofs` | 0.8.0 | PLONK prover/verifier, KZG commitments, LogUp lookups, linearization, `single-h-commitment`, `fewer-point-sets` |
+| Curves | `curves` | 0.3.0 | BLS12-381, k256, Curve25519, Jubjub, **P-256 (NIST secp256r1, new)**, BN256 (dev) |
+| Aggregation | `aggregation` | 0.1.2 | IVC framework + new multi-circuit aggregator |
+| ZKIR | — | — | **Removed from midnight-zk workspace.** Still lives in midnight-ledger (`zkir` 2.1.0 / `zkir-v3` 3.0.0-rc.1) |
 
 ### Key Recent Changes
 
 | Change | What Replaced | Impact |
 |--------|--------------|--------|
+| **zkir crate removed from workspace** | Was a workspace member | Workspace now: `["proofs", "curves", "circuits", "aggregation", "zk_stdlib"]`. ZKIR lives in midnight-ledger |
+| **Multi-circuit aggregator** | (new) | Aggregates proofs across distinct circuits — beyond single-circuit IVC. See `aggregation/src/multi_circuit_aggregator/` |
+| **Foreign Edwards curve chip** | (new) | Enables Ed25519 verification in-circuit. `circuits/src/ecc/foreign/edwards_chip.rs` |
+| **NIST P-256 curve** | (new) | Ethereum signature verification in-circuit. `curves/src/p256/mod.rs`, exposed via `ZkStdLib::p256_curve` |
+| **ICAO 9303 TD3 DG1 passport scanner** | (new) | Identity-document parsing in-circuit |
+| **JWT scanner** | (new) | JWT parsing in-circuit |
+| **Foreign ECC reorganization** | Flat `gates/` | Split into `weierstrass/` and `edwards/` subdirectories |
+| **Cardano signature example** | (new) | `zk_stdlib/examples/cardano_signature.rs` |
+| `single-h-commitment` feature | Multi-piece H commit | Commits quotient polynomial H as one piece (larger KZG params required) |
+| `LagrangeDelta` / `LagrangeDoubleDelta` bases | (new) | New commit bases (PR #379) |
+| Configurable `NB_ARITH_COLS` | Compile-time constant | Flexible performance/space trade-offs (PR #287) |
 | LogUp lookup arguments | Old lookup.rs | More efficient table membership proofs with selector support |
 | Linearization module | Vanishing argument | Reduced proof size, subsumes vanishing checks |
-| K256 curve | Old secp256k1 | Safe field normalization, Bitcoin/Ethereum sig verification |
+| K256 curve | Old secp256k1 | Safe field normalization, Bitcoin sig verification |
 | Curve25519 | (new) | Edwards curve for additional signature schemes |
 | RIPEMD-160 chip | (new) | Bitcoin address compatibility in circuits |
 | CircuitField trait | (new) | Generic prime field support across curves |
 | IVC framework | (new) | Constant-size proofs for chains of computations |
-| zkir-v3 typed inputs | Untyped IR | Native scalars and JubjubPoint types in IR |
-| Configurable arith columns | Fixed layout | Flexible performance/space trade-offs |
-| Prover/verifier linearization | Vanishing argument | Reduced proof size, subsumes vanishing checks |
 | LogUp with selectors | Basic LogUp | Restricts which rows participate in lookups |
 | `fewer-point-sets` feature | Full point sets | Reduced verifier MSM length |
 
@@ -574,8 +586,8 @@ What gets signed: `IntentHash = hash(erased_intent)`. The intent is erased (proo
 ### Segment 0 is implicit for guaranteed
 You never set `segment_id = 0` on an intent. Segment 0 is the guaranteed ZSwap offer at the transaction level. Intents start at segment 1+. If you try `intent.bind(0)`, it errors.
 
-### ZSwap items all use segment 0 generators by default
-In midnight-js, `DEFAULT_SEGMENT_NUMBER = 0` is hardcoded for all ZSwap items (still unchanged in v4.0.4). This means all shielded coins use the same Pedersen generators regardless of which fallible segment they're associated with.
+### ZSwap items are now segment-aware (v4.1.0 fix, PR #876)
+In v4.0.4 and earlier, `DEFAULT_SEGMENT_NUMBER = 0` was hardcoded in `zswap-utils.ts` for all ZSwap items, meaning all shielded coins used segment-0 Pedersen generators regardless of fallible-segment association. **v4.1.0 added segment-aware helpers** (`segmentForCommitment`, `segmentForNullifier`, `segmentForMatch`) that derive the correct segment from the partitioned transcript. Items without transcript information still fall back to segment 0 for backwards compatibility, and contract-owned outputs still probe with segment 0 first (segment-independent commitment).
 
 ### Merge requires same type-state
 You can only merge two transactions with identical `<S, P, B>` type parameters. You can't merge a proven tx with an unproven one.
@@ -619,5 +631,26 @@ Before v4.0.4, `zswapStateToOffer()` encrypted ALL coin outputs with the wallet'
 ### v4.0.3 was never published
 Due to release pipeline issues, v4.0.3 was unpublished. v4.0.4 succeeds v4.0.2 directly. If you see v4.0.3 references in old code, treat them as v4.0.2.
 
-### DEFAULT_SEGMENT_NUMBER = 0 is STILL hardcoded (v4.0.4)
-In `zswap-utils.ts:44`, all ZSwap items still use segment 0 generators regardless of fallible segment association. This has not changed in v4.0.4.
+### Password verifier upgraded to PBKDF2 (v4.1.0)
+The `level-private-state-provider` previously used SHA-256 to derive the password verifier; v4.1.0 (PR #883) replaces this with PBKDF2. **This is a breaking change for existing encrypted state** — encrypted stores created with the SHA-256 verifier will not unlock after upgrade without migration.
+
+### Wallet requires ledger-v8 ^8.1.0; midnight-js still pins 8.0.3
+`midnight-wallet` facade 4.0.0 bumped its `@midnight-ntwrk/ledger-v8` dependency to `^8.1.0` (PR #420). `midnight-js` v4.1.0 still depends on exactly `8.0.3`. Yarn workspaces will resolve 8.1.0 for the wallet, but downstream apps that pin both directly may surface a version mismatch. Either pin to 8.1.0 globally, or let resolution pick the wallet's range.
+
+### Dust `CoinSelection` lost its type parameter
+In dust-wallet 4.0.0, `CoinSelection<TInput>` was simplified to a polymorphic `CoinSelection` (no type parameter). Callers that previously instantiated `CoinSelection<MyInput>` will fail to compile until updated.
+
+### Transaction-history storage moved to `abstractions`
+`TransactionHistoryStorage` (and its `InMemory` / `NoOp` implementations) lived in `@midnight-ntwrk/wallet-sdk-unshielded-wallet/src/storage/`. They have moved to `@midnight-ntwrk/wallet-sdk-abstractions/src/`. Custom storage implementations need to update their import paths. The shielded wallet also consumes a new `TransactionHistoryDetail` GraphQL query exposed by `indexer-client`.
+
+### Crypto backend now has a noble fallback (v4.1.0)
+Crypto operations went through a Web Crypto migration (PR #798) and gained a noble fallback for non-Web-Crypto environments (PR #827). If you previously polyfilled `crypto` for browser tests, the polyfill may now conflict — verify the backend selection.
+
+### `assertDefined` / `assertUndefined` now respect falsy values (v4.1.0)
+Previously these helpers would mishandle `0`, `''`, `false` — treating them as undefined. PR #900 fixes them to check `=== undefined` strictly. Any code relying on the old (buggy) behavior breaks.
+
+### `decryptValue` fails closed on unrecognized data (v4.1.0)
+Per PR #885, unrecognized ciphertext now throws instead of silently returning undefined. Audit callers that may have been relying on the silent failure.
+
+### Path-traversal hardening in ZK providers (v4.1.0)
+`FetchZkConfigProvider`, `NodeZkConfigProvider`, and `VersionManager` reject path traversal patterns in artifact paths (PR #875). Untrusted artifact identifiers no longer escape the artifact root.
