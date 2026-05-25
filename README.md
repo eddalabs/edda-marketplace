@@ -42,13 +42,14 @@ Knowledge base skills for building on the Midnight blockchain.
 | `midnight-overview.md` | Architecture, repositories, navigation guide |
 | `midnight-transactions-deep-dive.md` | Full transaction lifecycle across all layers |
 | `midnight-transaction-cheat-sheet.md` | Quick reference for transaction anatomy and gotchas |
-| `midnightjs-REPOSITORY_REPORT.md` | midnight-js SDK v4.0.4 monorepo structure |
+| `midnightjs-REPOSITORY_REPORT.md` | midnight-js SDK monorepo structure |
+| `integration-gotchas.md` | DApp integration pitfalls — Vite/Buffer polyfill, DApp Connector API, provider interfaces, proof server CORS, common runtime failures |
 | `example-zkloan.md` | ZKLoan DApp — contract, CLI, UI, attestation API reference |
 | `example-kitties.md` | Kitties DApp — NFT, breeding, marketplace, dual-env API, monorepo |
 | `example-rwa.md` | RWA DApp — compliance gating, KYC, token exchange, identity verification |
 | `starter-template.md` | Standard project structure, monorepo layout, module conventions |
 
-Targets: ledger v8.0.3, midnight-js v4.0.4, midnight-wallet v3.0.0
+Targets: ledger v8.0.3 (main; v8.1.0 released; v9.0.1.0-alpha.1 on `ledger-9` branch), midnight-js v4.1.0, midnight-wallet facade v4.0.0 / wallet-sdk barrel v1.0.0, midnight-zk (proofs 0.8.0, circuits 7.0.0, curves 0.3.0, zk_stdlib 2.1.0)
 
 ---
 
@@ -67,13 +68,6 @@ Knowledge base skills and MCP servers for building full-stack Midnight DApps wit
 - Web2 technology documentation navigator
 - Fetches official docs from Convex, Inngest, Clerk, and Fastify
 - Bridges generic Web2 docs to the Midnight DApp context
-
-**MCP Servers included:**
-
-| Server | Type | Purpose |
-|--------|------|---------|
-| `convex` | stdio (`npx convex mcp start`) | Convex schema introspection, function management, deployment |
-| `clerk` | HTTP (`https://mcp.clerk.com/mcp`) | Clerk authentication API access |
 
 **Documentation included:**
 
