@@ -1,20 +1,8 @@
 {
   "name": "web2",
-  "description": "Full-stack Web2+Web3 development skills — Convex backend, Inngest durable workflows, Fastify bot server, Clerk auth, and Midnight blockchain integration",
-  "version": "1.0.0",
+  "description": "Full-stack Web2+Web3 development — Convex, Inngest, Clerk, Fastify bot server",
+  "version": "1.0.4",
   "mcpServers": {
-    "convex": {
-      "command": "npx",
-      "args": [
-        "convex",
-        "mcp",
-        "start"
-      ],
-      "env": {}
-    },
-    "clerk": {
-      "type": "http",
-      "url": "https://mcp.clerk.com/mcp"
-    }
+    
   }
 }

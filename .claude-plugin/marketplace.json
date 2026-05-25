@@ -1,13 +1,13 @@
 {
   "name": "edda-labs-marketplace",
   "owner": { "name": "Edda Labs" },
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Private skills, agents, and tools by Edda Labs",
   "plugins": [
     {
       "name": "midnight",
       "description": "Midnight blockchain development skills and agents",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "source": {
         "source": "git-subdir",
         "url": "https://github.com/eddalabs/edda-marketplace.git",
@@ -17,7 +17,7 @@
     {
       "name": "web2",
       "description": "Full-stack Web2+Web3 development — Convex, Inngest, Clerk, Fastify bot server",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "source": {
         "source": "git-subdir",
         "url": "https://github.com/eddalabs/edda-marketplace.git",
