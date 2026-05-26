@@ -1,13 +1,13 @@
 {
   "name": "edda-labs-marketplace",
   "owner": { "name": "Edda Labs" },
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Midnight Skills by Edda Labs",
   "plugins": [
     {
       "name": "midnight",
       "description": "Midnight blockchain development skills",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "source": {
         "source": "git-subdir",
         "url": "https://github.com/eddalabs/edda-marketplace.git",
